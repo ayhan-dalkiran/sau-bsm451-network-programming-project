@@ -1,0 +1,47 @@
+# Start:  docker compose up -d --build      (from the server/ folder)
+# Logs:   docker compose logs -f server
+# CA certificate for clients:  docker compose cp server:/app/data/ca.crt ./ca.crt
+#
+# Optional .env file next to this one:
+#   POSTGRES_PASSWORD=...        database password (default: securechat-dev)
+#   SERVER_HOST=192.168.1.20     LAN IP or host name other machines use to reach the server
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: securechat
+      POSTGRES_USER: securechat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-securechat-dev}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U securechat -d securechat"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    # Only reachable from this machine; used by `dotnet test` and database tools.
+    ports:
+      - "127.0.0.1:5432:5432"
+    restart: unless-stopped
+
+  server:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      Database__ConnectionString: "Host=db;Database=securechat;Username=securechat;Password=${POSTGRES_PASSWORD:-securechat-dev}"
+      Server__HostNames__0: localhost
+      Server__HostNames__1: 127.0.0.1
+      Server__HostNames__2: ${SERVER_HOST:-localhost}
+    ports:
+      - "9000:9000"
+    volumes:
+      # Keeps the CA across rebuilds. Losing it invalidates every issued client certificate.
+      - serverdata:/app/data
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  serverdata:

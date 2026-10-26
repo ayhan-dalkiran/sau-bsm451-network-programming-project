@@ -1,0 +1,92 @@
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
+using SecureChat.Protocol;
+using SecureChat.Server.Data;
+using SecureChat.Server.Security;
+
+namespace SecureChat.Server.Services;
+
+/// <summary>Registration and login. See docs/uml/01-registration.puml and 02-login.puml.</summary>
+public sealed class AuthService(
+    IDbContextFactory<ChatDbContext> dbFactory,
+    CertificateAuthority ca,
+    PasswordHasher hasher)
+{
+    /// <returns>The issued client certificate as PEM.</returns>
+    public async Task<string> RegisterAsync(RegisterRequest request, CancellationToken ct)
+    {
+        if (!Validation.Username().IsMatch(request.Username))
+        {
+            throw new ChatException(ErrorCodes.BadRequest, "Username must be 3-32 characters of a-z, 0-9, '_', '.', '-'.");
+        }
+        if (request.Password.Length is < Validation.MinPasswordLength or > Validation.MaxPasswordLength)
+        {
+            throw new ChatException(ErrorCodes.BadRequest,
+                $"Password must be {Validation.MinPasswordLength}-{Validation.MaxPasswordLength} characters.");
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (await db.Users.AnyAsync(u => u.Username == request.Username, ct))
+        {
+            throw new ChatException(ErrorCodes.UsernameTaken, "Username is already taken.");
+        }
+
+        using X509Certificate2 certificate = ca.SignCsr(request.CsrPem, request.Username);
+        string certPem = certificate.ExportCertificatePem();
+
+        db.Users.Add(new User
+        {
+            Username = request.Username,
+            PasswordHash = hasher.Hash(request.Password),
+            CertPem = certPem,
+            CertSerial = certificate.SerialNumber,
+            CreatedAt = DateTime.UtcNow,
+        });
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Another connection registered the same name between the check and the insert.
+            throw new ChatException(ErrorCodes.UsernameTaken, "Username is already taken.");
+        }
+
+        return certPem;
+    }
+
+    /// <summary>
+    /// Requires the right password and that the TLS client certificate is the one issued to this user.
+    /// The certificate chain itself was already checked during the TLS handshake.
+    /// </summary>
+    public async Task LoginAsync(LoginRequest request, X509Certificate2? tlsCertificate, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var user = await db.Users.SingleOrDefaultAsync(u => u.Username == request.Username, ct);
+
+        if (user is null)
+        {
+            hasher.VerifyDummy(request.Password);
+            throw new ChatException(ErrorCodes.AuthFailed, "Invalid username or password.");
+        }
+        if (!hasher.Verify(request.Password, user.PasswordHash))
+        {
+            throw new ChatException(ErrorCodes.AuthFailed, "Invalid username or password.");
+        }
+        if (tlsCertificate is null || tlsCertificate.SerialNumber != user.CertSerial)
+        {
+            throw new ChatException(ErrorCodes.AuthFailed, "The TLS client certificate does not belong to this user.");
+        }
+
+        user.LastSeenAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task UpdateLastSeenAsync(string username, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await db.Users
+            .Where(u => u.Username == username)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.LastSeenAt, DateTime.UtcNow), ct);
+    }
+}

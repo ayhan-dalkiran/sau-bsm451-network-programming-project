@@ -1,0 +1,330 @@
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using SecureChat.Protocol;
+using static SecureChat.Server.Tests.TestClient;
+
+namespace SecureChat.Server.Tests;
+
+/// <summary>End-to-end tests over real TLS sockets. Each test follows one of the sequence diagrams in docs/uml.</summary>
+public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixture>
+{
+    // 01 - Registration
+
+    [Fact]
+    public async Task Register_IssuesClientCertificateSignedByCa()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+
+        Assert.Equal($"CN={alice.Username}", alice.Certificate.Subject);
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(server.CaCertificate);
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        Assert.True(chain.Build(alice.Certificate));
+    }
+
+    [Fact]
+    public async Task Register_DuplicateUsername_IsRejected()
+    {
+        string name = server.NewUsername("dup");
+        await using var first = await RegisterAsync(server, name);
+
+        await using var second = await RegisterAsync(server, server.NewUsername("other"));
+        await second.ConnectAsync(certificate: null);
+        var reply = await second.RequestAsync(PacketType.Register, new RegisterRequest(name, "password123", second.CreateCsr(name)));
+
+        AssertError(ErrorCodes.UsernameTaken, reply);
+    }
+
+    [Fact]
+    public async Task Register_CsrForAnotherName_IsRejected()
+    {
+        await using var mallory = await RegisterAsync(server, server.NewUsername("mallory"));
+        await mallory.ConnectAsync(certificate: null);
+
+        string wanted = server.NewUsername("victim");
+        var reply = await mallory.RequestAsync(PacketType.Register, new RegisterRequest(wanted, "password123", mallory.CreateCsr("someone-else")));
+
+        AssertError(ErrorCodes.InvalidCsr, reply);
+    }
+
+    // 02 - Login
+
+    [Fact]
+    public async Task Login_WithWrongPassword_Fails()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        AssertError(ErrorCodes.AuthFailed, await alice.TryLoginAsync(password: "wrong-password"));
+    }
+
+    [Fact]
+    public async Task Login_WithAnotherUsersCertificate_Fails()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+
+        // Correct password for Alice, but the TLS connection proves Bob's key.
+        AssertError(ErrorCodes.AuthFailed, await alice.TryLoginAsync(certificate: bob.Certificate));
+    }
+
+    [Fact]
+    public async Task Login_WithoutCertificate_Fails()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        AssertError(ErrorCodes.AuthFailed, await alice.TryLoginAsync(noCertificate: true));
+    }
+
+    [Fact]
+    public async Task Request_BeforeLogin_IsRejected()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await alice.ConnectAsync(alice.Certificate);
+
+        AssertError(ErrorCodes.NotAuthenticated, await alice.RequestAsync(PacketType.GetCert, new GetCertRequest(alice.Username)));
+    }
+
+    [Fact]
+    public async Task Login_Twice_ClosesTheFirstSession()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await alice.LoginAsync();
+
+        await using var aliceAgain = await RegisterAsync(server, server.NewUsername("tmp"));
+        await aliceAgain.ConnectAsync(alice.Certificate);
+        AssertType(PacketType.LoginOk, await aliceAgain.RequestAsync(PacketType.Login, new LoginRequest(alice.Username, alice.Password)));
+
+        AssertError(ErrorCodes.LoggedInElsewhere, await alice.WaitForAsync(PacketType.Error));
+    }
+
+    // 03 - Direct message
+
+    [Fact]
+    public async Task DirectMessage_ToOnlineUser_IsDeliveredAndStoredOnlyAsCiphertext()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+        await bob.LoginAsync();
+
+        var bobCert = await alice.RequestAsync(PacketType.GetCert, new GetCertRequest(bob.Username));
+        AssertType(PacketType.Cert, bobCert);
+        var recipients = new[] { alice.PublicCertificate, new UserCertificate(bob.Username, bobCert.Read<CertResponse>().CertificatePem) };
+
+        const string text = "Merhaba Bob, bu mesaj uçtan uca şifreli.";
+        var message = alice.BuildMessage(MessageType.Direct, bob.Username, text, recipients);
+        AssertType(PacketType.Sent, await alice.RequestAsync(PacketType.SendDirect, message));
+
+        var delivered = (await bob.WaitForAsync(PacketType.Deliver)).Read<DeliverMessage>();
+        Assert.Equal(text, bob.Open(delivered, alice.PublicCertificate));
+        await bob.SendAsync(PacketType.Ack, new AckRequest(delivered.MessageId));
+
+        await using var db = await server.CreateDbContextAsync();
+        var stored = await db.Messages.SingleAsync(m => m.Id == message.MessageId);
+        Assert.Equal(MessageSigning.ContentHash(message.Ciphertext, message.Iv), stored.ContentHash);
+        Assert.DoesNotContain(text, Encoding.UTF8.GetString(stored.Ciphertext));
+
+        await WaitUntilAsync(async () =>
+        {
+            await using var check = await server.CreateDbContextAsync();
+            return await check.MessageRecipients.AnyAsync(r =>
+                r.MessageId == message.MessageId && r.Recipient.Username == bob.Username && r.DeliveredAt != null);
+        });
+    }
+
+    [Fact]
+    public async Task DirectMessage_WithTamperedCiphertext_IsRejected()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+
+        var message = alice.BuildMessage(MessageType.Direct, bob.Username, "original", [alice.PublicCertificate, bob.PublicCertificate]);
+        message.Ciphertext[0] ^= 0xFF;
+
+        AssertError(ErrorCodes.BadSignature, await alice.RequestAsync(PacketType.SendDirect, message));
+    }
+
+    [Fact]
+    public async Task DirectMessage_WithKeysForWrongUsers_IsRejected()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+
+        // Forgot the sender's own key.
+        var message = alice.BuildMessage(MessageType.Direct, bob.Username, "hi", [bob.PublicCertificate]);
+
+        AssertError(ErrorCodes.KeysMismatch, await alice.RequestAsync(PacketType.SendDirect, message));
+    }
+
+    // 06 - Offline delivery
+
+    [Fact]
+    public async Task DirectMessage_ToOfflineUser_IsDeliveredAtNextLogin()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+
+        const string text = "You were offline when I sent this.";
+        var message = alice.BuildMessage(MessageType.Direct, bob.Username, text, [alice.PublicCertificate, bob.PublicCertificate]);
+        AssertType(PacketType.Sent, await alice.RequestAsync(PacketType.SendDirect, message));
+
+        Assert.Equal(1, (await bob.LoginAsync()).Count);
+        var delivered = (await bob.WaitForAsync(PacketType.Deliver)).Read<DeliverMessage>();
+        Assert.Equal(text, bob.Open(delivered, alice.PublicCertificate));
+        await bob.SendAsync(PacketType.Ack, new AckRequest(delivered.MessageId));
+
+        // Once acknowledged it is not sent again.
+        await WaitUntilAsync(async () =>
+        {
+            await using var db = await server.CreateDbContextAsync();
+            return await db.MessageRecipients.AnyAsync(r => r.MessageId == message.MessageId && r.DeliveredAt != null && r.Recipient.Username == bob.Username);
+        });
+        await bob.DisconnectAsync();
+        Assert.Equal(0, (await bob.LoginAsync()).Count);
+    }
+
+    [Fact]
+    public async Task UnacknowledgedMessage_IsDeliveredAgain()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+
+        var message = alice.BuildMessage(MessageType.Direct, bob.Username, "ack me", [alice.PublicCertificate, bob.PublicCertificate]);
+        AssertType(PacketType.Sent, await alice.RequestAsync(PacketType.SendDirect, message));
+
+        Assert.Equal(1, (await bob.LoginAsync()).Count);
+        await bob.WaitForAsync(PacketType.Deliver);
+        await bob.DisconnectAsync();
+
+        Assert.Equal(1, (await bob.LoginAsync()).Count);
+    }
+
+    // 04 - Group message
+
+    [Fact]
+    public async Task GroupMessage_ReachesEveryMember_AndOutsidersAreRejected()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await using var carol = await RegisterAsync(server, server.NewUsername("carol"));
+        await using var eve = await RegisterAsync(server, server.NewUsername("eve"));
+        foreach (var c in new[] { alice, bob, carol, eve })
+        {
+            await c.LoginAsync();
+        }
+
+        var created = await alice.RequestAsync(PacketType.CreateGroup, new CreateGroupRequest("proje", [bob.Username, carol.Username]));
+        AssertType(PacketType.GroupCreated, created);
+        long groupId = created.Read<GroupCreatedResponse>().GroupId;
+
+        var members = await alice.RequestAsync(PacketType.GetGroupMembers, new GetGroupMembersRequest(groupId));
+        AssertType(PacketType.Members, members);
+        var memberCerts = members.Read<MembersResponse>().Members;
+        Assert.Equal(3, memberCerts.Count);
+
+        const string text = "Grup toplantısı yarın 10:00'da.";
+        var message = alice.BuildMessage(MessageType.Group, groupId.ToString(), text, memberCerts);
+        AssertType(PacketType.Sent, await alice.RequestAsync(PacketType.SendGroup, message));
+
+        foreach (var member in new[] { bob, carol })
+        {
+            var delivered = (await member.WaitForAsync(PacketType.Deliver)).Read<DeliverMessage>();
+            Assert.Equal(MessageType.Group, delivered.Type);
+            Assert.Equal(text, member.Open(delivered, alice.PublicCertificate));
+        }
+
+        AssertError(ErrorCodes.NotAMember, await eve.RequestAsync(PacketType.GetGroupMembers, new GetGroupMembersRequest(groupId)));
+        var intrusion = eve.BuildMessage(MessageType.Group, groupId.ToString(), "let me in", [.. memberCerts, eve.PublicCertificate]);
+        AssertError(ErrorCodes.NotAMember, await eve.RequestAsync(PacketType.SendGroup, intrusion));
+
+        var groups = await bob.RequestAsync(PacketType.GetGroups, new { });
+        Assert.Contains(groups.Read<GroupsResponse>().Groups, g => g.GroupId == groupId && g.Name == "proje");
+    }
+
+    [Fact]
+    public async Task GroupMessage_WithStaleMemberList_IsRejected()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await using var carol = await RegisterAsync(server, server.NewUsername("carol"));
+        await alice.LoginAsync();
+
+        var created = await alice.RequestAsync(PacketType.CreateGroup, new CreateGroupRequest("team", [bob.Username, carol.Username]));
+        long groupId = created.Read<GroupCreatedResponse>().GroupId;
+
+        // Carol is missing from the wrapped keys.
+        var message = alice.BuildMessage(MessageType.Group, groupId.ToString(), "hi", [alice.PublicCertificate, bob.PublicCertificate]);
+
+        AssertError(ErrorCodes.MembersChanged, await alice.RequestAsync(PacketType.SendGroup, message));
+    }
+
+    // 05 - Broadcast
+
+    [Fact]
+    public async Task Broadcast_ReachesAllOnlineUsers()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await using var carol = await RegisterAsync(server, server.NewUsername("carol"));
+        foreach (var c in new[] { alice, bob, carol })
+        {
+            await c.LoginAsync();
+        }
+
+        var online = await alice.RequestAsync(PacketType.GetOnlineUsers, new { });
+        AssertType(PacketType.OnlineUsers, online);
+        var users = online.Read<OnlineUsersResponse>().Users;
+        Assert.Contains(users, u => u.Username == bob.Username);
+        Assert.Contains(users, u => u.Username == carol.Username);
+
+        const string text = "Herkese merhaba!";
+        var message = alice.BuildMessage(MessageType.Broadcast, "*", text, users);
+        AssertType(PacketType.Sent, await alice.RequestAsync(PacketType.SendBroadcast, message));
+
+        foreach (var member in new[] { bob, carol })
+        {
+            var delivered = (await member.WaitForAsync(PacketType.Deliver)).Read<DeliverMessage>();
+            Assert.Equal(MessageType.Broadcast, delivered.Type);
+            Assert.Equal(text, member.Open(delivered, alice.PublicCertificate));
+        }
+    }
+
+    [Fact]
+    public async Task Presence_IsAnnouncedOnLoginAndLogout()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+        await bob.LoginAsync();
+
+        await WaitForPresenceAsync(alice, bob.Username, online: true);
+        await bob.SendAsync(PacketType.Logout, new { });
+        await WaitForPresenceAsync(alice, bob.Username, online: false);
+    }
+
+    private static async Task WaitForPresenceAsync(TestClient client, string username, bool online)
+    {
+        while (true)
+        {
+            var notice = (await client.WaitForAsync(PacketType.Presence)).Read<PresenceNotice>();
+            if (notice.Username == username && notice.Online == online)
+            {
+                return;
+            }
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!await condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Condition was not met within 5 seconds.");
+            await Task.Delay(50);
+        }
+    }
+}

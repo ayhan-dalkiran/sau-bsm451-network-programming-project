@@ -1,0 +1,83 @@
+namespace SecureChat.Protocol;
+
+// Payload shapes for each PacketType. Byte arrays travel as base64 strings.
+
+public sealed record RegisterRequest(string Username, string Password, string CsrPem);
+public sealed record RegisteredResponse(string CertificatePem);
+
+public sealed record LoginRequest(string Username, string Password);
+public sealed record LoginOkResponse(IReadOnlyList<string> OnlineUsers);
+
+public sealed record GetCertRequest(string Username);
+public sealed record CertResponse(string Username, string CertificatePem);
+
+public sealed record CreateGroupRequest(string Name, IReadOnlyList<string> Members);
+public sealed record GroupCreatedResponse(long GroupId);
+
+public sealed record GroupInfo(long GroupId, string Name, IReadOnlyList<string> Members);
+public sealed record GroupsResponse(IReadOnlyList<GroupInfo> Groups);
+
+public sealed record GetGroupMembersRequest(long GroupId);
+public sealed record UserCertificate(string Username, string CertificatePem);
+public sealed record MembersResponse(long GroupId, IReadOnlyList<UserCertificate> Members);
+
+public sealed record OnlineUsersResponse(IReadOnlyList<UserCertificate> Users);
+
+/// <summary>
+/// Body of SEND_DIRECT, SEND_GROUP and SEND_BROADCAST.
+/// <para>Target is the recipient's username (direct), the group id as a string (group) or "*" (broadcast).</para>
+/// <para>WrappedKeys maps each recipient username, including the sender, to the AES key encrypted with that user's RSA public key.</para>
+/// <para>Signature is RSA-PSS/SHA-256 over <see cref="MessageSigning.BuildSignedData"/>.</para>
+/// </summary>
+public sealed record SendMessageRequest(
+    Guid MessageId,
+    string Target,
+    byte[] Ciphertext,
+    byte[] Iv,
+    IReadOnlyDictionary<string, byte[]> WrappedKeys,
+    byte[] Signature,
+    long Timestamp);
+
+public sealed record SentResponse(Guid MessageId);
+
+/// <summary>
+/// A message pushed to one recipient. ContentHash is SHA-256(ciphertext || iv) as lowercase hex.
+/// </summary>
+public sealed record DeliverMessage(
+    Guid MessageId,
+    string From,
+    MessageType Type,
+    string Target,
+    byte[] Ciphertext,
+    byte[] Iv,
+    byte[] WrappedKey,
+    byte[] Signature,
+    long Timestamp,
+    string ContentHash);
+
+public sealed record AckRequest(Guid MessageId);
+
+public sealed record PendingNotice(int Count);
+
+public sealed record PresenceNotice(string Username, bool Online);
+
+public sealed record ErrorResponse(string Code, string Message);
+
+public static class ErrorCodes
+{
+    public const string BadRequest = "BAD_REQUEST";
+    public const string NotAuthenticated = "NOT_AUTHENTICATED";
+    public const string AlreadyAuthenticated = "ALREADY_AUTHENTICATED";
+    public const string UsernameTaken = "USERNAME_TAKEN";
+    public const string InvalidCsr = "INVALID_CSR";
+    public const string AuthFailed = "AUTH_FAILED";
+    public const string UserNotFound = "USER_NOT_FOUND";
+    public const string GroupNotFound = "GROUP_NOT_FOUND";
+    public const string NotAMember = "NOT_A_MEMBER";
+    public const string KeysMismatch = "KEYS_MISMATCH";
+    public const string MembersChanged = "MEMBERS_CHANGED";
+    public const string BadSignature = "BAD_SIGNATURE";
+    public const string DuplicateId = "DUPLICATE_ID";
+    public const string LoggedInElsewhere = "LOGGED_IN_ELSEWHERE";
+    public const string Internal = "INTERNAL_ERROR";
+}
