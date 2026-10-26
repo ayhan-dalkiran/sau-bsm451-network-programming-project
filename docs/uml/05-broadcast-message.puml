@@ -1,0 +1,49 @@
+@startuml 05-broadcast-message
+!include _style.iuml
+title 05 - End-to-End Encrypted Broadcast (all connected users)
+autonumber
+
+actor Alice
+participant "Alice's\nClient" as A
+participant "Server" as S
+database "Database" as DB
+participant "Online\nClients" as O
+
+Alice -> A : write message to everyone
+A -> S : GET_ONLINE_USERS
+S -> S : SessionRegistry.snapshot()
+S -> DB : SELECT cert_pem WHERE username IN (...)
+S --> A : ONLINE_USERS [{username, certPem}, ...]
+A -> A : verify every certificate
+
+group End-to-end encryption (on Alice's device)
+  A -> A : K = random AES-256 key, iv = random nonce
+  A -> A : C = AES-GCM-encrypt(K, iv, plaintext)
+  loop for each online user u (including Alice)
+    A -> A : wk_u = RSA-OAEP(u.publicKey, K)
+  end
+  A -> A : sig = RSA-PSS-sign(alice.privateKey,\ntype, "*", C, iv, timestamp)
+end
+
+A -> S : SEND_BROADCAST {msgId, C, iv,\nwrappedKeys: {u: wk_u}, sig, timestamp}
+S -> S : h = SHA-256(C || iv)
+S -> DB : INSERT messages {type: BROADCAST, C, iv, sig, h}\nINSERT message_recipients per user in wrappedKeys
+S --> A : SENT {msgId}
+
+loop for each recipient u != Alice
+  alt u is still online
+    S -> O : DELIVER {msgId, from: alice, C, iv,\nwk_u, sig, timestamp, h}
+    O -> O : verify sig + hash, unwrap K, decrypt
+    O -> S : ACK {msgId}
+    S -> DB : UPDATE delivered_at = now()
+  else u disconnected after step 4
+    S -> S : keep pending (see 06)
+  end
+end
+
+note over A, O
+  Users who log in after the broadcast was sent have no wrapped key,
+  so they cannot read it. This matches "all users connected to the server".
+end note
+
+@enduml

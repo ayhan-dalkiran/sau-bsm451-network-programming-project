@@ -1,0 +1,49 @@
+@startuml 02-login
+!include _style.iuml
+title 02 - Login, Presence and Disconnect
+autonumber
+
+actor User
+participant "Client" as C
+participant "Server" as S
+database "Database" as DB
+participant "Other online\nclients" as O
+
+User -> C : enter password
+C -> C : unlock private key with password
+
+C -> S : TCP connect
+group Mutual TLS handshake
+  S --> C : server certificate
+  C -> C : verify against CA root
+  C -> S : client certificate + proof of private key
+  S -> S : verify against CA root,\ncheck expiry
+end
+
+C -> S : LOGIN {username, password}
+S -> DB : SELECT password_hash, cert_serial\nWHERE username = ?
+
+alt wrong password, or TLS certificate\ndoes not belong to this username
+  S --> C : ERROR {AUTH_FAILED}
+  S -> S : close connection
+  C --> User : show error
+else credentials valid
+  S -> S : SessionRegistry.add(username, session)
+  S --> C : LOGIN_OK {onlineUsers}
+  S -> O : PRESENCE {username, ONLINE}
+  ref over C, S, DB
+    06 - Offline message delivery
+  end ref
+end
+
+== Later: user logs out or connection drops ==
+
+alt user clicks logout
+  C -> S : LOGOUT
+else socket closed / read timeout
+  S -> S : detect closed connection
+end
+S -> S : SessionRegistry.remove(username)
+S -> O : PRESENCE {username, OFFLINE}
+
+@enduml

@@ -1,0 +1,43 @@
+@startuml 01-registration
+!include _style.iuml
+title 01 - Registration and Certificate Issuance
+autonumber
+
+actor User
+participant "Client" as C
+participant "Server" as S
+participant "Certificate\nAuthority (CA)" as CA
+database "Database" as DB
+
+note over C
+  The CA root certificate is bundled
+  with the client as its trust anchor.
+end note
+
+User -> C : choose username + password
+C -> C : generate RSA-2048 key pair
+C -> C : store private key locally,\nencrypted with the password
+C -> C : build CSR (CN = username)
+
+C -> S : TCP connect + TLS handshake
+S --> C : server certificate
+C -> C : verify server certificate\nagainst CA root
+
+C -> S : REGISTER {username, password, csr}
+S -> DB : SELECT user WHERE username = ?
+
+alt username already taken
+  S --> C : ERROR {USERNAME_TAKEN}
+  C --> User : show error
+else username available
+  S -> CA : signCsr(csr)
+  CA -> CA : check CN == username,\nassign serial + validity period
+  CA --> S : user certificate (X.509)
+  S -> S : password_hash = PBKDF2-SHA256(password, salt)
+  S -> DB : INSERT users {username, password_hash,\ncert_pem, cert_serial}
+  S --> C : REGISTERED {certificate}
+  C -> C : verify certificate chain,\nstore certificate locally
+  C --> User : registration complete
+end
+
+@enduml

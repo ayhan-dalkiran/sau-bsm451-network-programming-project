@@ -1,0 +1,54 @@
+@startuml 09-deployment
+!include _style.iuml
+title 09 - Deployment and Trust Boundaries
+
+node "User machine (one per user)" as UM {
+  component "Client application" as CA {
+    [Chat UI]
+    [CryptoService]
+    [ClientConnection]
+  }
+  file "Local key store\n(private key encrypted with password,\nown certificate, CA root)" as KS
+}
+
+node "Server machine" as SM {
+  component "Chat server" as SRV {
+    [ChatServer\n(TCP listener)] as L
+    [ClientSession x N] as CS
+    [MessageRouter]
+    [AuthService]
+    [CertificateAuthority]
+  }
+  file "CA private key\n+ CA certificate" as CAK
+}
+
+database "PostgreSQL" as DB {
+  [users]
+  [groups]
+  [group_members]
+  [messages]
+  [message_recipients]
+}
+
+[CryptoService] --> KS
+[ClientConnection] <--> L : TCP + mutual TLS\n(e.g. port 9000)
+L --> CS
+CS --> [MessageRouter]
+CS --> [AuthService]
+[AuthService] --> [CertificateAuthority]
+[CertificateAuthority] --> CAK
+[MessageRouter] --> DB : SQL
+[AuthService] --> DB : SQL
+
+note bottom of UM
+  Plaintext and the user's private key
+  exist only on this machine.
+end note
+
+note bottom of SM
+  The server relays and stores ciphertext only.
+  TLS protects metadata in transit; E2E encryption
+  protects content even from the server.
+end note
+
+@enduml

@@ -1,0 +1,62 @@
+@startuml 04-group-message
+!include _style.iuml
+title 04 - End-to-End Encrypted Group Message
+autonumber
+
+actor Alice
+participant "Alice's\nClient" as A
+participant "Server" as S
+database "Database" as DB
+participant "Member\nClients" as M
+
+opt group does not exist yet
+  Alice -> A : create group "proje" with bob, carol
+  A -> S : CREATE_GROUP {name, members: [bob, carol]}
+  S -> DB : INSERT groups, INSERT group_members\n(alice, bob, carol)
+  S --> A : GROUP_CREATED {groupId}
+end
+
+Alice -> A : write message to group
+A -> S : GET_GROUP_MEMBERS {groupId}
+S -> DB : SELECT members + cert_pem
+S --> A : MEMBERS [{username, certPem}, ...]
+A -> A : verify every member certificate
+
+group End-to-end encryption (on Alice's device)
+  A -> A : K = random AES-256 key, iv = random nonce
+  A -> A : C = AES-GCM-encrypt(K, iv, plaintext)
+  loop for each member m (including Alice)
+    A -> A : wk_m = RSA-OAEP(m.publicKey, K)
+  end
+  A -> A : sig = RSA-PSS-sign(alice.privateKey,\ntype, groupId, C, iv, timestamp)
+end
+note right of A
+  The message is encrypted once.
+  Only the small key K is wrapped per member.
+end note
+
+A -> S : SEND_GROUP {msgId, groupId, C, iv,\nwrappedKeys: {m: wk_m}, sig, timestamp}
+S -> DB : SELECT members WHERE group_id = ?
+
+alt Alice is not a member
+  S --> A : ERROR {NOT_A_MEMBER}
+else wrappedKeys do not match current members
+  S --> A : ERROR {MEMBERS_CHANGED}
+  note right of A : client fetches the member list\nagain and re-encrypts
+else valid
+  S -> S : h = SHA-256(C || iv)
+  S -> DB : INSERT messages {type: GROUP, groupId, C, iv, sig, h}\nINSERT message_recipients per member
+  S --> A : SENT {msgId}
+  loop for each member m != Alice
+    alt m is online
+      S -> M : DELIVER {msgId, from: alice, groupId,\nC, iv, wk_m, sig, timestamp, h}
+      M -> M : verify sig + hash, unwrap K, decrypt
+      M -> S : ACK {msgId}
+      S -> DB : UPDATE delivered_at = now()\nWHERE message = msgId AND recipient = m
+    else m is offline
+      S -> S : keep pending (see 06)
+    end
+  end
+end
+
+@enduml

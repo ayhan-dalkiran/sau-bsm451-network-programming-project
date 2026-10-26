@@ -1,0 +1,78 @@
+@startuml 08-database-er
+!include _style.iuml
+title 08 - Database Schema
+hide circle
+hide empty methods
+skinparam linetype ortho
+
+entity users {
+  * id : BIGINT <<PK>>
+  --
+  * username : VARCHAR(32) <<UNIQUE>>
+  * password_hash : VARCHAR(255)
+  * cert_pem : TEXT
+  * cert_serial : VARCHAR(64) <<UNIQUE>>
+  * created_at : TIMESTAMP
+  last_seen_at : TIMESTAMP
+}
+
+entity groups {
+  * id : BIGINT <<PK>>
+  --
+  * name : VARCHAR(64)
+  * owner_id : BIGINT <<FK users>>
+  * created_at : TIMESTAMP
+}
+
+entity group_members {
+  * group_id : BIGINT <<PK, FK groups>>
+  * user_id : BIGINT <<PK, FK users>>
+  --
+  * joined_at : TIMESTAMP
+}
+
+entity messages {
+  * id : UUID <<PK>>
+  --
+  * sender_id : BIGINT <<FK users>>
+  * type : VARCHAR(10) -- DIRECT | GROUP | BROADCAST
+  * target : VARCHAR(64) -- username, group id or "*"
+  group_id : BIGINT <<FK groups>>
+  * ciphertext : BYTEA
+  * iv : BYTEA
+  * signature : BYTEA
+  * content_hash : CHAR(64) -- SHA-256 hex
+  * sent_at : BIGINT -- client Unix ms, signed
+  * created_at : TIMESTAMP -- server time
+}
+
+entity message_recipients {
+  * message_id : UUID <<PK, FK messages>>
+  * recipient_id : BIGINT <<PK, FK users>>
+  --
+  * wrapped_key : BYTEA
+  delivered_at : TIMESTAMP -- NULL = pending
+}
+
+users ||--o{ groups : owns
+users ||--o{ group_members
+groups ||--|{ group_members
+users ||--o{ messages : sends
+groups |o--o{ messages
+messages ||--|{ message_recipients
+users ||--o{ message_recipients : receives
+
+note bottom of message_recipients
+  Index on (recipient_id, delivered_at) makes the
+  "pending messages at login" query fast.
+  The sender also gets a row (delivered_at = now)
+  so they can decrypt their own history.
+end note
+
+note right of messages
+  content_hash = SHA-256(ciphertext || iv).
+  Only ciphertext is stored; the server
+  never has the plaintext.
+end note
+
+@enduml

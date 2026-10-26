@@ -1,0 +1,52 @@
+@startuml 03-direct-message
+!include _style.iuml
+title 03 - End-to-End Encrypted Direct Message (one user)
+autonumber
+
+actor Alice
+participant "Alice's\nClient" as A
+participant "Server" as S
+database "Database" as DB
+participant "Bob's\nClient" as B
+actor Bob
+
+Alice -> A : write message to Bob
+
+opt Bob's certificate not in local cache
+  A -> S : GET_CERT {username: bob}
+  S -> DB : SELECT cert_pem WHERE username = bob
+  S --> A : CERT {bob, certPem}
+  A -> A : verify chain to CA root,\nCN == "bob", not expired
+end
+
+group End-to-end encryption (on Alice's device)
+  A -> A : K = random AES-256 key\niv = random 96-bit nonce
+  A -> A : C = AES-GCM-encrypt(K, iv, plaintext)
+  A -> A : wk_bob = RSA-OAEP(bob.publicKey, K)\nwk_alice = RSA-OAEP(alice.publicKey, K)
+  A -> A : sig = RSA-PSS-sign(alice.privateKey,\ntype, target, C, iv, timestamp)
+end
+
+A -> S : SEND_DIRECT {msgId, to: bob, C, iv,\nwrappedKeys: {bob, alice}, sig, timestamp}
+note right of S
+  The server only sees ciphertext.
+  It never has K or the plaintext.
+end note
+S -> S : h = SHA-256(C || iv)
+S -> DB : INSERT messages {type: DIRECT, C, iv, sig, content_hash: h}\nINSERT message_recipients (bob, wk_bob, delivered_at: NULL)\nINSERT message_recipients (alice, wk_alice, delivered_at: now)
+S --> A : SENT {msgId}
+
+alt Bob is online
+  S -> B : DELIVER {msgId, from: alice, C, iv,\nwk_bob, sig, timestamp, h}
+  B -> B : verify Alice's certificate and sig
+  B -> B : check SHA-256(C || iv) == h
+  B -> B : K = RSA-OAEP-decrypt(bob.privateKey, wk_bob)
+  B -> B : plaintext = AES-GCM-decrypt(K, iv, C)
+  B --> Bob : show message
+  B -> S : ACK {msgId}
+  S -> DB : UPDATE message_recipients\nSET delivered_at = now()
+else Bob is offline
+  S -> S : keep row pending\n(delivered_at = NULL)
+  note right of S : delivered at Bob's next login\n(see 06)
+end
+
+@enduml

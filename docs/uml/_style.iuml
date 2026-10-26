@@ -1,0 +1,18 @@
+@startuml _style
+' Shared look for all diagrams. Included with: !include _style.iuml
+skinparam shadowing false
+skinparam roundCorner 8
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 260
+skinparam noteBackgroundColor #FFF8DC
+skinparam noteBorderColor #C8B88A
+skinparam participantBackgroundColor #EAF2FB
+skinparam participantBorderColor #4A6FA5
+skinparam actorBorderColor #4A6FA5
+skinparam databaseBackgroundColor #EEF6EE
+skinparam databaseBorderColor #5A8F5A
+skinparam classBackgroundColor #FAFAFA
+skinparam classBorderColor #4A6FA5
+skinparam packageBorderColor #888888
+skinparam sequenceGroupBorderColor #888888

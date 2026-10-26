@@ -1,0 +1,43 @@
+@startuml 06-offline-delivery
+!include _style.iuml
+title 06 - Delivering Messages Received While Offline
+autonumber
+
+actor Bob
+participant "Bob's\nClient" as B
+participant "Server" as S
+database "Database" as DB
+
+note over B, S
+  Starts right after LOGIN_OK (see 02).
+  Messages were stored with delivered_at = NULL (see 03, 04, 05).
+end note
+
+S -> DB : SELECT m.*, r.wrapped_key\nFROM messages m JOIN message_recipients r\nWHERE r.recipient_id = bob AND r.delivered_at IS NULL\nORDER BY m.created_at
+DB --> S : pending messages
+
+alt no pending messages
+  S --> B : PENDING {count: 0}
+else n pending messages
+  S --> B : PENDING {count: n}
+  loop for each pending message, oldest first
+    S -> B : DELIVER {msgId, from, type, groupId?,\nC, iv, wrappedKey, sig, timestamp, h}
+    opt sender's certificate not cached
+      B -> S : GET_CERT {from}
+      S --> B : CERT {from, certPem}
+    end
+    B -> B : verify sig + hash, unwrap K, decrypt
+    B -> S : ACK {msgId}
+    S -> DB : UPDATE message_recipients\nSET delivered_at = now()\nWHERE message_id = msgId AND recipient_id = bob
+  end
+  B --> Bob : show messages, marked\n"received while you were offline"
+end
+
+note right of S
+  If the connection drops before an ACK,
+  delivered_at stays NULL and the message is
+  sent again at the next login. The client
+  ignores msgIds it has already shown.
+end note
+
+@enduml

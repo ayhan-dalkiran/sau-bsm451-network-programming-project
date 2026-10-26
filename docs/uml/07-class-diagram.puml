@@ -1,0 +1,184 @@
+@startuml 07-class-diagram
+!include _style.iuml
+title 07 - Class Diagram
+hide empty members
+skinparam linetype ortho
+
+package common {
+  enum PacketType {
+    REGISTER
+    REGISTERED
+    LOGIN
+    LOGIN_OK
+    LOGOUT
+    ERROR
+    GET_CERT
+    CERT
+    CREATE_GROUP
+    GET_GROUPS
+    GROUPS
+    GROUP_CREATED
+    GET_GROUP_MEMBERS
+    MEMBERS
+    GET_ONLINE_USERS
+    ONLINE_USERS
+    SEND_DIRECT
+    SEND_GROUP
+    SEND_BROADCAST
+    SENT
+    DELIVER
+    ACK
+    PENDING
+    PRESENCE
+  }
+
+  enum MessageType {
+    DIRECT
+    GROUP
+    BROADCAST
+  }
+
+  class Packet {
+    +type : PacketType
+    +requestId : String
+    +payload : Map
+  }
+
+  class EncryptedMessage {
+    +msgId : UUID
+    +from : String
+    +type : MessageType
+    +target : String
+    +ciphertext : byte[]
+    +iv : byte[]
+    +wrappedKeys : Map<String, byte[]>
+    +signature : byte[]
+    +timestamp : long
+  }
+
+  class FrameCodec {
+    +encode(packet : Packet) : byte[]
+    +decode(in : InputStream) : Packet
+  }
+  note bottom of FrameCodec
+    Length-prefixed frames over TCP:
+    [4-byte length][JSON body]
+  end note
+
+  Packet --> PacketType
+  EncryptedMessage --> MessageType
+}
+
+package client {
+  class ChatClient {
+    +connect(host, port)
+    +register(username, password)
+    +login(username, password)
+    +sendDirect(to, text)
+    +sendGroup(groupId, text)
+    +sendBroadcast(text)
+    +createGroup(name, members)
+  }
+
+  class ClientConnection {
+    -socket : TLS socket
+    +send(packet : Packet)
+    -receiveLoop()
+  }
+
+  class CryptoService {
+    +encrypt(text, recipients : List<Certificate>) : EncryptedMessage
+    +decrypt(msg : EncryptedMessage, wrappedKey) : String
+    +sign(data) : byte[]
+    +verify(data, sig, cert) : boolean
+  }
+
+  class LocalKeyStore {
+    -privateKey : PrivateKey
+    -ownCertificate : Certificate
+    -caRoot : Certificate
+    -certCache : Map<String, Certificate>
+    +unlock(password)
+    +verifyCertificate(cert, expectedName) : boolean
+  }
+
+  interface MessageListener {
+    +onMessage(from, text, type)
+    +onPresence(username, online)
+    +onError(code)
+  }
+
+  class ChatUI
+
+  ChatClient *-- ClientConnection
+  ChatClient *-- CryptoService
+  CryptoService --> LocalKeyStore
+  ChatClient --> MessageListener
+  ChatUI ..|> MessageListener
+  ChatUI --> ChatClient
+}
+
+package server {
+  class ChatServer {
+    -port : int
+    +start()
+    -acceptLoop()
+  }
+
+  class ClientSession {
+    -username : String
+    -socket : TLS socket
+    +run()
+    +send(packet : Packet)
+    -handle(packet : Packet)
+  }
+  note bottom of ClientSession : one thread (or async task)\nper connected client
+
+  class SessionRegistry {
+    -sessions : ConcurrentMap<String, ClientSession>
+    +add(username, session)
+    +remove(username)
+    +get(username) : ClientSession
+    +onlineUsers() : List<String>
+  }
+
+  class AuthService {
+    +register(username, password, csr) : Certificate
+    +login(username, password, tlsCert) : boolean
+  }
+
+  class CertificateAuthority {
+    -caPrivateKey : PrivateKey
+    -caCertificate : Certificate
+    +signCsr(csr) : Certificate
+  }
+
+  class MessageRouter {
+    +routeDirect(msg : EncryptedMessage)
+    +routeGroup(msg : EncryptedMessage)
+    +routeBroadcast(msg : EncryptedMessage)
+    +deliverPending(username)
+    +acknowledge(msgId, username)
+  }
+
+  class UserRepository
+  class GroupRepository
+  class MessageRepository
+
+  ChatServer --> SessionRegistry
+  ChatServer ..> ClientSession : creates
+  ClientSession --> AuthService
+  ClientSession --> MessageRouter
+  AuthService --> CertificateAuthority
+  AuthService --> UserRepository
+  MessageRouter --> SessionRegistry
+  MessageRouter --> MessageRepository
+  MessageRouter --> GroupRepository
+}
+
+ClientConnection ..> FrameCodec
+ClientSession ..> FrameCodec
+ChatClient ..> EncryptedMessage
+MessageRouter ..> EncryptedMessage
+
+@enduml
