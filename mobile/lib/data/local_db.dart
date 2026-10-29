@@ -94,7 +94,14 @@ class LocalDb {
   Future<void> upsertChat(String id, ChatKind kind, String title, {List<String>? members}) async {
     final inserted = await _db.insert(
       'chats',
-      {'id': id, 'kind': kind.index, 'title': title, 'members': jsonEncode(members ?? const <String>[])},
+      {
+        'id': id,
+        'kind': kind.index,
+        'title': title,
+        'members': jsonEncode(members ?? const <String>[]),
+        // A new chat goes to the top of the list until it has messages, as on WhatsApp.
+        'last_ts': DateTime.now().millisecondsSinceEpoch,
+      },
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
     if (inserted == 0) {
@@ -143,8 +150,9 @@ class LocalDb {
     if (inserted == 0) return false;
 
     // Offline messages can arrive out of order; only a newer message becomes the list preview.
+    // The first message always does, even if it is older than the moment the chat was created.
     await _db.rawUpdate(
-      'UPDATE chats SET last_body = ?, last_ts = ? WHERE id = ? AND last_ts <= ?',
+      'UPDATE chats SET last_body = ?, last_ts = ? WHERE id = ? AND (last_body IS NULL OR last_ts <= ?)',
       [m.body, m.ts, m.chatId, m.ts],
     );
     if (countUnread) {

@@ -37,19 +37,16 @@ class MessageBubble extends StatelessWidget {
           bottomRight: Radius.circular(out ? 2 : 10),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (showSender && !out)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(message.sender,
+      // IntrinsicWidth shrinks the bubble to its text, as on WhatsApp, instead of always taking the max width.
+      child: IntrinsicWidth(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showSender && !out)
+              Text(message.sender,
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _senderColor(message.sender))),
-            ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
+            Text(
               unreadable ? l.messageUnreadable : message.body,
               style: TextStyle(
                 fontSize: 15.5,
@@ -57,18 +54,18 @@ class MessageBubble extends StatelessWidget {
                 fontStyle: unreadable ? FontStyle.italic : FontStyle.normal,
               ),
             ),
-          ),
-          const SizedBox(height: 2),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(time, style: TextStyle(fontSize: 11, color: colors.subtle)),
-              if (out) ...[const SizedBox(width: 3), _StatusIcon(message.status, colors)],
-            ],
-          ),
-          if (message.status == MessageStatus.failed)
-            Text(l.sendFailedTap, style: const TextStyle(fontSize: 11, color: Colors.redAccent)),
-        ],
+            const SizedBox(height: 2),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Text(time, style: TextStyle(fontSize: 11, color: colors.subtle)),
+                if (out) ...[const SizedBox(width: 3), _StatusIcon(message.status, colors)],
+              ],
+            ),
+            if (message.status == MessageStatus.failed)
+              Text(l.sendFailedTap, textAlign: TextAlign.end, style: const TextStyle(fontSize: 11, color: Colors.redAccent)),
+          ],
+        ),
       ),
     );
 
