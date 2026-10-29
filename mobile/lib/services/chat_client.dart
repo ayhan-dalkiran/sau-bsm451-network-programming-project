@@ -1,0 +1,397 @@
+import 'dart:async';
+
+import 'package:pointycastle/export.dart' show RSAPrivateKey, RSAPublicKey;
+import 'package:uuid/uuid.dart';
+
+import '../core/crypto/cert_verifier.dart';
+import '../core/crypto/key_store.dart';
+import '../core/crypto/message_crypto.dart';
+import '../core/crypto/message_signing.dart';
+import '../core/crypto/rsa_keys.dart';
+import '../core/net/chat_connection.dart';
+import '../core/protocol/packet.dart';
+import '../core/protocol/payloads.dart';
+import '../data/local_db.dart';
+
+enum ConnectionStatus { offline, connecting, online, reconnecting }
+
+enum ClientEventKind { loggedInElsewhere, sendFailed }
+
+/// Something the UI should tell the user about. [detail] is a server error code for [sendFailed].
+class ClientEvent {
+  const ClientEvent(this.kind, [this.detail]);
+  final ClientEventKind kind;
+  final String? detail;
+}
+
+/// This device holds no key for the username, for example because it was registered on another device.
+class NoIdentityException implements Exception {
+  const NoIdentityException();
+}
+
+/// The client side of the protocol (UML class ChatClient): register, log in, send and receive
+/// end-to-end encrypted messages, and keep the local history in [LocalDb].
+class ChatClient {
+  ChatClient({required this.host, required this.port, required this.caPem, KeyStore? keyStore})
+      : _keyStore = keyStore ?? KeyStore(),
+        _verifier = CertVerifier(caPem);
+
+  final String host;
+  final int port;
+  final String caPem;
+  final KeyStore _keyStore;
+  final CertVerifier _verifier;
+
+  static const _uuid = Uuid();
+
+  final _statusController = StreamController<ConnectionStatus>.broadcast();
+  final _onlineController = StreamController<Set<String>>.broadcast();
+  final _eventController = StreamController<ClientEvent>.broadcast();
+  final _certs = <String, ParsedCertificate>{};
+
+  ChatConnection? _conn;
+  StreamSubscription<Packet>? _pushSub;
+  Identity? _identity;
+  RSAPrivateKey? _privateKey;
+  String? _password;
+  LocalDb? _db;
+  var _status = ConnectionStatus.offline;
+  var _online = <String>{};
+  var _inbox = Future<void>.value();
+  var _stopping = false;
+
+  ConnectionStatus get status => _status;
+  Stream<ConnectionStatus> get statusChanges => _statusController.stream;
+  Set<String> get onlineUsers => _online;
+  Stream<Set<String>> get onlineChanges => _onlineController.stream;
+  Stream<ClientEvent> get events => _eventController.stream;
+
+  String get username => _identity!.username;
+  LocalDb get db => _db!;
+
+  /// docs/uml/01-registration.puml: key pair on the device, CSR, certificate from the CA.
+  Future<void> register(String username, String password) async {
+    final keys = await generateRsaKeyPair();
+    final conn = ChatConnection(host: host, port: port, caPem: caPem);
+    await conn.connect();
+    try {
+      final reply = await conn.request(PacketType.register, {
+        'username': username,
+        'password': password,
+        'csrPem': createCsr(username, keys),
+      });
+      final certPem = reply.payload['certificatePem'] as String;
+      _verifier.verify(certPem, username);
+      await _keyStore.save(Identity(username, certPem, privateKeyToPem(keys.privateKey)), password);
+    } finally {
+      await conn.close();
+    }
+  }
+
+  /// docs/uml/02-login.puml. Throws [WrongPasswordException], [NoIdentityException] or [ServerError].
+  Future<void> login(String username, String password) async {
+    final identity = await _keyStore.unlock(username, password);
+    if (identity == null) throw const NoIdentityException();
+
+    _identity = identity;
+    _privateKey = identity.privateKey;
+    _password = password;
+    _stopping = false;
+    _db = await LocalDb.open(username);
+    _certs[username] = _verifier.verify(identity.certificatePem, username);
+    await _db!.upsertChat(Chat.broadcastId, ChatKind.broadcast, '*');
+
+    try {
+      _setStatus(ConnectionStatus.connecting);
+      await _connectAndLogin();
+    } catch (_) {
+      await _teardown();
+      rethrow;
+    }
+  }
+
+  Future<void> logout() async {
+    _stopping = true;
+    try {
+      _conn?.send(PacketType.logout);
+    } catch (_) {
+      // Already disconnected; nothing to tell the server.
+    }
+    await _teardown();
+  }
+
+  Future<void> _teardown() async {
+    await _pushSub?.cancel();
+    await _conn?.close();
+    _conn = null;
+    await _db?.close();
+    _db = null;
+    _certs.clear();
+    _online = {};
+    _password = null;
+    _setStatus(ConnectionStatus.offline);
+  }
+
+  Future<void> _connectAndLogin() async {
+    final identity = _identity!;
+    final conn = ChatConnection(host: host, port: port, caPem: caPem);
+    await conn.connect(certificatePem: identity.certificatePem, privateKeyPem: identity.privateKeyPem);
+
+    // Subscribe first: PENDING and the stored messages follow LOGIN_OK immediately.
+    await _pushSub?.cancel();
+    _pushSub = conn.pushes.listen(_onPush);
+    try {
+      final reply = await conn.request(PacketType.login, {'username': identity.username, 'password': _password});
+      _online = (reply.payload['onlineUsers'] as List).cast<String>().toSet();
+      _onlineController.add(_online);
+    } catch (_) {
+      await conn.close();
+      rethrow;
+    }
+
+    _conn = conn;
+    _setStatus(ConnectionStatus.online);
+    unawaited(conn.closed.then((_) => _onConnectionLost(conn)));
+    unawaited(refreshGroups().catchError((_) {}));
+  }
+
+  Future<void> _onConnectionLost(ChatConnection lost) async {
+    if (_stopping || !identical(lost, _conn)) return;
+    _setStatus(ConnectionStatus.reconnecting);
+
+    var delay = const Duration(seconds: 2);
+    while (!_stopping) {
+      await Future<void>.delayed(delay);
+      if (_stopping) return;
+      try {
+        await _connectAndLogin();
+        return;
+      } on ServerError catch (e) {
+        if (e.code == ErrorCodes.authFailed) {
+          _setStatus(ConnectionStatus.offline);
+          return;
+        }
+      } catch (_) {
+        // Network still down; try again.
+      }
+      delay = Duration(seconds: (delay.inSeconds * 2).clamp(2, 30));
+    }
+  }
+
+  void _setStatus(ConnectionStatus value) {
+    _status = value;
+    _statusController.add(value);
+  }
+
+  // ---- Receiving ----
+
+  void _onPush(Packet packet) {
+    switch (packet.type) {
+      case PacketType.presence:
+        final user = packet.payload['username'] as String;
+        _online = packet.payload['online'] == true
+            ? {..._online, user}
+            : _online.where((u) => u != user).toSet();
+        _onlineController.add(_online);
+      case PacketType.deliver:
+        // One at a time and in order: each message may need a certificate lookup first.
+        final message = DeliverMessage.fromJson(packet.payload);
+        _inbox = _inbox.then((_) => _handleDeliver(message)).catchError((_) {});
+      case PacketType.error:
+        if (packet.payload['code'] == ErrorCodes.loggedInElsewhere) {
+          _stopping = true;
+          _eventController.add(const ClientEvent(ClientEventKind.loggedInElsewhere));
+        }
+      default:
+        break;
+    }
+  }
+
+  /// docs/uml/06-offline-delivery.puml: verify, decrypt, store, then ACK.
+  Future<void> _handleDeliver(DeliverMessage m) async {
+    final chatId = switch (m.type) {
+      MessageType.direct => Chat.directId(m.from),
+      MessageType.group => 'g:${m.target}',
+      MessageType.broadcast => Chat.broadcastId,
+    };
+
+    var body = '';
+    var status = MessageStatus.sent;
+    try {
+      if (MessageSigning.contentHash(m.ciphertext, m.iv) != m.contentHash) {
+        throw const CertificateException('Content hash mismatch.');
+      }
+      final sender = await _certFor(m.from);
+      final signedData = MessageSigning.buildSignedData(m.type, m.target, m.ciphertext, m.iv, m.timestamp);
+      if (!MessageSigning.verify(sender.publicKey, signedData, m.signature)) {
+        throw const CertificateException('Bad signature.');
+      }
+      body = MessageCrypto.decrypt(_privateKey!, m.wrappedKey, m.ciphertext, m.iv);
+    } catch (_) {
+      // Keep a visible placeholder and ACK anyway, otherwise the server resends it at every login.
+      status = MessageStatus.unreadable;
+    }
+
+    await _ensureChat(chatId, m);
+    await _db!.insertMessage(
+      StoredMessage(
+        id: m.messageId,
+        chatId: chatId,
+        sender: m.from,
+        body: body,
+        ts: m.timestamp,
+        outgoing: false,
+        status: status,
+      ),
+      countUnread: true,
+    );
+    try {
+      _conn?.send(PacketType.ack, {'messageId': m.messageId});
+    } catch (_) {
+      // Connection dropped; the server resends the message at the next login and we deduplicate it.
+    }
+  }
+
+  Future<void> _ensureChat(String chatId, DeliverMessage m) async {
+    if (await _db!.chat(chatId) != null) return;
+    switch (m.type) {
+      case MessageType.direct:
+        await _db!.upsertChat(chatId, ChatKind.direct, m.from);
+      case MessageType.group:
+        try {
+          await refreshGroups();
+        } catch (_) {}
+        if (await _db!.chat(chatId) == null) {
+          await _db!.upsertChat(chatId, ChatKind.group, 'Group ${m.target}');
+        }
+      case MessageType.broadcast:
+        await _db!.upsertChat(chatId, ChatKind.broadcast, '*');
+    }
+  }
+
+  // ---- Directory ----
+
+  Future<ParsedCertificate> _certFor(String user) async {
+    final cached = _certs[user];
+    if (cached != null) return cached;
+    final reply = await _conn!.request(PacketType.getCert, {'username': user});
+    return _certs[user] = _verifier.verify(reply.payload['certificatePem'] as String, user);
+  }
+
+  /// Verifies certificates the server sent with a member or online list.
+  Map<String, RSAPublicKey> _publicKeys(List<UserCertificate> users) => {
+        for (final u in users) u.username: (_certs[u.username] ??= _verifier.verify(u.certificatePem, u.username)).publicKey,
+      };
+
+  Future<void> refreshGroups() async {
+    final reply = await _conn!.request(PacketType.getGroups);
+    for (final g in (reply.payload['groups'] as List).cast<Map<String, dynamic>>().map(GroupInfo.fromJson)) {
+      await _db!.upsertChat(Chat.groupId(g.groupId), ChatKind.group, g.name, members: g.members);
+    }
+  }
+
+  /// Checks that [user] exists (GET_CERT) and opens a chat with them. Throws [ServerError] USER_NOT_FOUND.
+  Future<String> startChat(String user) async {
+    await _certFor(user);
+    final id = Chat.directId(user);
+    await _db!.upsertChat(id, ChatKind.direct, user);
+    return id;
+  }
+
+  Future<String> createGroup(String name, List<String> members) async {
+    final reply = await _conn!.request(PacketType.createGroup, {'name': name, 'members': members});
+    final groupId = reply.payload['groupId'] as int;
+    await _db!.upsertChat(Chat.groupId(groupId), ChatKind.group, name.trim(), members: {...members, username}.toList());
+    return Chat.groupId(groupId);
+  }
+
+  // ---- Sending ----
+
+  /// Stores the message locally first, then sends it. A failure is recorded on the message
+  /// and reported through [events]; call [resend] to try again.
+  Future<void> sendText(String chatId, String text) async {
+    final message = StoredMessage(
+      id: _uuid.v4(),
+      chatId: chatId,
+      sender: username,
+      body: text,
+      ts: DateTime.now().millisecondsSinceEpoch,
+      outgoing: true,
+      status: MessageStatus.sending,
+    );
+    await _db!.insertMessage(message, countUnread: false);
+    await _deliver(message);
+  }
+
+  Future<void> resend(StoredMessage message) async {
+    await _db!.setStatus(message.id, MessageStatus.sending);
+    await _deliver(message);
+  }
+
+  Future<void> _deliver(StoredMessage message) async {
+    try {
+      await _transmit(message);
+      await _db!.setStatus(message.id, MessageStatus.sent);
+    } catch (e) {
+      await _db!.setStatus(message.id, MessageStatus.failed);
+      _eventController.add(ClientEvent(ClientEventKind.sendFailed, e is ServerError ? e.code : null));
+    }
+  }
+
+  Future<void> _transmit(StoredMessage m) async {
+    final chat = (await _db!.chat(m.chatId))!;
+    final mine = _certs[username]!.publicKey;
+
+    switch (chat.kind) {
+      case ChatKind.direct:
+        final peer = m.chatId.substring(2);
+        final recipients = {username: mine, peer: (await _certFor(peer)).publicKey};
+        await _encryptAndSend(PacketType.sendDirect, MessageType.direct, peer, m, recipients);
+      case ChatKind.group:
+        final groupId = m.chatId.substring(2);
+        for (var attempt = 0;; attempt++) {
+          final members = await _conn!.request(PacketType.getGroupMembers, {'groupId': int.parse(groupId)});
+          final recipients = _publicKeys((members.payload['members'] as List)
+              .cast<Map<String, dynamic>>()
+              .map(UserCertificate.fromJson)
+              .toList());
+          try {
+            await _encryptAndSend(PacketType.sendGroup, MessageType.group, groupId, m, recipients);
+            return;
+          } on ServerError catch (e) {
+            // Someone joined between the member lookup and the send; fetch the members again once.
+            if (e.code != ErrorCodes.membersChanged || attempt > 0) rethrow;
+          }
+        }
+      case ChatKind.broadcast:
+        final online = await _conn!.request(PacketType.getOnlineUsers);
+        final recipients = _publicKeys((online.payload['users'] as List)
+            .cast<Map<String, dynamic>>()
+            .map(UserCertificate.fromJson)
+            .toList());
+        recipients[username] = mine;
+        await _encryptAndSend(PacketType.sendBroadcast, MessageType.broadcast, '*', m, recipients);
+    }
+  }
+
+  Future<void> _encryptAndSend(PacketType packetType, MessageType type, String target, StoredMessage m,
+      Map<String, RSAPublicKey> recipients) async {
+    final encrypted = MessageCrypto.encrypt(m.body, recipients);
+    final signature = MessageSigning.sign(
+      _privateKey!,
+      MessageSigning.buildSignedData(type, target, encrypted.ciphertext, encrypted.iv, m.ts),
+    );
+    await _conn!.request(
+      packetType,
+      SendMessageRequest(
+        messageId: m.id,
+        target: target,
+        ciphertext: encrypted.ciphertext,
+        iv: encrypted.iv,
+        wrappedKeys: encrypted.wrappedKeys,
+        signature: signature,
+        timestamp: m.ts,
+      ).toJson(),
+    );
+  }
+}

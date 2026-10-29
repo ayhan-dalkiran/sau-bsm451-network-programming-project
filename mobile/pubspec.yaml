@@ -63,6 +63,11 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
+  generate: true
+
+  # Drop the server's ca.crt into assets/ to bundle the trust anchor (or paste it in the server settings).
+  assets:
+    - assets/
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
