@@ -58,18 +58,16 @@ For a phone on the same Wi-Fi, use the computer's LAN IP instead of `10.0.2.2`, 
 
 ### 2. Give the app the CA certificate
 
-The CA root is the app's only trust anchor. Copy it from the server:
+The CA root is the app's only trust anchor, and the app ships without one. Get it from the server:
 
 ```sh
-# Docker
-docker compose cp server:/app/data/ca.crt ../mobile/assets/ca.crt
+# Docker (from server/)
+docker compose cp chat:/app/data/ca.crt ./ca.crt
 # dotnet run
-cp server/data/ca.crt mobile/assets/ca.crt
+cat server/data/ca.crt
 ```
 
-Alternatively, paste its contents in the app under **Server → CA certificate**. If the server's `data/` folder is deleted, a new CA is created and the app needs the new `ca.crt`; old accounts stop working.
-
-`assets/ca.crt` belongs to one server installation, so do not commit it.
+Paste its contents in the app under **Server → CA certificate**. Until then, login and registration fail with "No CA certificate". Each server has its own CA, so when you switch servers, paste that server's `ca.crt`. If the server's `data/` folder (or CA volume) is deleted, a new CA is created and the app needs the new `ca.crt`; old accounts stop working.
 
 ### 3. Run the app
 

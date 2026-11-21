@@ -185,7 +185,7 @@ abstract class AppLocalizations {
   /// No description provided for @caCertificateHelp.
   ///
   /// In en, this message translates to:
-  /// **'Paste the contents of ca.crt from the server. Leave empty to use the one bundled with the app.'**
+  /// **'Paste the contents of ca.crt from the server you connect to.'**
   String get caCertificateHelp;
 
   /// No description provided for @save.

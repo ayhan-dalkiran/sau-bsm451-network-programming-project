@@ -14,7 +14,7 @@
   "serverAddress": "Sunucu adresi",
   "port": "Port",
   "caCertificate": "CA sertifikası",
-  "caCertificateHelp": "Sunucudaki ca.crt dosyasının içeriğini yapıştır. Boş bırakırsan uygulamayla gelen kullanılır.",
+  "caCertificateHelp": "Bağlandığın sunucudaki ca.crt dosyasının içeriğini yapıştır.",
   "save": "Kaydet",
   "chats": "Sohbetler",
   "newChat": "Yeni sohbet",

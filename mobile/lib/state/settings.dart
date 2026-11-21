@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// No CA certificate: none pasted in the settings and none bundled as assets/ca.crt.
+/// No CA certificate pasted in the server settings.
 class CaMissingException implements Exception {
   const CaMissingException();
 }
@@ -25,7 +24,7 @@ class AppSettings {
   final String host;
   final int port;
 
-  /// Pasted CA certificate. Empty means use the bundled asset.
+  /// Pasted CA certificate (the server's ca.crt). Required; the app bundles none.
   final String caPem;
 
   Locale? get locale => localeCode == null ? null : Locale(localeCode!);
@@ -40,12 +39,8 @@ class AppSettings {
 
   /// The CA that signs the server and every user certificate, our only trust anchor.
   Future<String> loadCaPem() async {
-    if (caPem.trim().isNotEmpty) return caPem;
-    try {
-      return await rootBundle.loadString('assets/ca.crt');
-    } catch (_) {
-      throw const CaMissingException();
-    }
+    if (caPem.trim().isEmpty) throw const CaMissingException();
+    return caPem;
   }
 }
 

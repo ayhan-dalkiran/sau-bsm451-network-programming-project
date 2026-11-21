@@ -14,7 +14,7 @@
   "serverAddress": "Server address",
   "port": "Port",
   "caCertificate": "CA certificate",
-  "caCertificateHelp": "Paste the contents of ca.crt from the server. Leave empty to use the one bundled with the app.",
+  "caCertificateHelp": "Paste the contents of ca.crt from the server you connect to.",
   "save": "Save",
   "chats": "Chats",
   "newChat": "New chat",

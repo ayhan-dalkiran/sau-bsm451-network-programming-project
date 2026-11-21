@@ -54,7 +54,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get caCertificateHelp =>
-      'Paste the contents of ca.crt from the server. Leave empty to use the one bundled with the app.';
+      'Paste the contents of ca.crt from the server you connect to.';
 
   @override
   String get save => 'Save';

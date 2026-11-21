@@ -54,7 +54,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get caCertificateHelp =>
-      'Sunucudaki ca.crt dosyasının içeriğini yapıştır. Boş bırakırsan uygulamayla gelen kullanılır.';
+      'Bağlandığın sunucudaki ca.crt dosyasının içeriğini yapıştır.';
 
   @override
   String get save => 'Kaydet';
