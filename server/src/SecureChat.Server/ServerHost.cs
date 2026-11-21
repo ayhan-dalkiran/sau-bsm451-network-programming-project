@@ -55,6 +55,18 @@ public static class ServerHost
         await using var db = await factory.CreateDbContextAsync(ct);
         await db.Database.EnsureCreatedAsync(ct);
 
+        // EnsureCreated never changes existing tables. Databases created before message content became
+        // removable still have NOT NULL on these columns; dropping it again is a no-op.
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE messages
+                ALTER COLUMN ciphertext DROP NOT NULL,
+                ALTER COLUMN iv DROP NOT NULL,
+                ALTER COLUMN signature DROP NOT NULL;
+            ALTER TABLE message_recipients
+                ALTER COLUMN wrapped_key DROP NOT NULL;
+            """, ct);
+        await MessageRouter.PurgeDeliveredAsync(db, messageId: null, ct);
+
         services.GetRequiredService<CertificateAuthority>();
     }
 }

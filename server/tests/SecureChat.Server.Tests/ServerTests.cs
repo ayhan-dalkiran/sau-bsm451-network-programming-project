@@ -100,7 +100,7 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
     // 03 - Direct message
 
     [Fact]
-    public async Task DirectMessage_ToOnlineUser_IsDeliveredAndStoredOnlyAsCiphertext()
+    public async Task DirectMessage_ToOnlineUser_IsStoredAsCiphertextUntilAckThenOnlyAsHash()
     {
         await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
         await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
@@ -117,19 +117,18 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
 
         var delivered = (await bob.WaitForAsync(PacketType.Deliver)).Read<DeliverMessage>();
         Assert.Equal(text, bob.Open(delivered, alice.PublicCertificate));
-        await bob.SendAsync(PacketType.Ack, new AckRequest(delivered.MessageId));
 
-        await using var db = await server.CreateDbContextAsync();
-        var stored = await db.Messages.SingleAsync(m => m.Id == message.MessageId);
-        Assert.Equal(MessageSigning.ContentHash(message.Ciphertext, message.Iv), stored.ContentHash);
-        Assert.DoesNotContain(text, Encoding.UTF8.GetString(stored.Ciphertext));
-
-        await WaitUntilAsync(async () =>
+        // Until Bob ACKs, the full ciphertext is kept so it can be sent again.
+        await using (var db = await server.CreateDbContextAsync())
         {
-            await using var check = await server.CreateDbContextAsync();
-            return await check.MessageRecipients.AnyAsync(r =>
-                r.MessageId == message.MessageId && r.Recipient.Username == bob.Username && r.DeliveredAt != null);
-        });
+            var stored = await db.Messages.SingleAsync(m => m.Id == message.MessageId);
+            Assert.Equal(MessageSigning.ContentHash(message.Ciphertext, message.Iv), stored.ContentHash);
+            Assert.NotNull(stored.Ciphertext);
+            Assert.DoesNotContain(text, Encoding.UTF8.GetString(stored.Ciphertext));
+        }
+
+        await bob.SendAsync(PacketType.Ack, new AckRequest(delivered.MessageId));
+        await WaitUntilContentRemovedAsync(message.MessageId);
     }
 
     [Fact]
@@ -176,12 +175,8 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
         Assert.Equal(text, bob.Open(delivered, alice.PublicCertificate));
         await bob.SendAsync(PacketType.Ack, new AckRequest(delivered.MessageId));
 
-        // Once acknowledged it is not sent again.
-        await WaitUntilAsync(async () =>
-        {
-            await using var db = await server.CreateDbContextAsync();
-            return await db.MessageRecipients.AnyAsync(r => r.MessageId == message.MessageId && r.DeliveredAt != null && r.Recipient.Username == bob.Username);
-        });
+        // Once acknowledged only the hash is kept, and it is not sent again.
+        await WaitUntilContentRemovedAsync(message.MessageId);
         await bob.DisconnectAsync();
         Assert.Equal(0, (await bob.LoginAsync()).Count);
     }
@@ -236,6 +231,23 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
             Assert.Equal(MessageType.Group, delivered.Type);
             Assert.Equal(text, member.Open(delivered, alice.PublicCertificate));
         }
+
+        // The content stays while Carol has not ACKed, and goes once she has.
+        await bob.SendAsync(PacketType.Ack, new AckRequest(message.MessageId));
+        await WaitUntilAsync(async () =>
+        {
+            await using var db = await server.CreateDbContextAsync();
+            return await db.MessageRecipients.AnyAsync(r =>
+                r.MessageId == message.MessageId && r.Recipient.Username == bob.Username && r.DeliveredAt != null);
+        });
+        await using (var db = await server.CreateDbContextAsync())
+        {
+            Assert.NotNull((await db.Messages.SingleAsync(m => m.Id == message.MessageId)).Ciphertext);
+            Assert.All(await db.MessageRecipients.Where(r => r.MessageId == message.MessageId).ToListAsync(),
+                r => Assert.NotNull(r.WrappedKey));
+        }
+        await carol.SendAsync(PacketType.Ack, new AckRequest(message.MessageId));
+        await WaitUntilContentRemovedAsync(message.MessageId);
 
         AssertError(ErrorCodes.NotAMember, await eve.RequestAsync(PacketType.GetGroupMembers, new GetGroupMembersRequest(groupId)));
         var intrusion = eve.BuildMessage(MessageType.Group, groupId.ToString(), "let me in", [.. memberCerts, eve.PublicCertificate]);
@@ -294,6 +306,24 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
     }
 
     [Fact]
+    public async Task Broadcast_WithNoOtherRecipients_StoresOnlyTheHash()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await alice.LoginAsync();
+
+        var message = alice.BuildMessage(MessageType.Broadcast, "*", "nobody else is online", [alice.PublicCertificate]);
+        AssertType(PacketType.Sent, await alice.RequestAsync(PacketType.SendBroadcast, message));
+
+        await using var db = await server.CreateDbContextAsync();
+        var stored = await db.Messages.Include(m => m.Recipients).SingleAsync(m => m.Id == message.MessageId);
+        Assert.Equal(MessageSigning.ContentHash(message.Ciphertext, message.Iv), stored.ContentHash);
+        Assert.Null(stored.Ciphertext);
+        Assert.Null(stored.Iv);
+        Assert.Null(stored.Signature);
+        Assert.All(stored.Recipients, r => Assert.Null(r.WrappedKey));
+    }
+
+    [Fact]
     public async Task Presence_IsAnnouncedOnLoginAndLogout()
     {
         await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
@@ -326,5 +356,18 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
             Assert.True(DateTime.UtcNow < deadline, "Condition was not met within 5 seconds.");
             await Task.Delay(50);
         }
+    }
+
+    /// <summary>Waits until only the hash and metadata of the message are left in the database.</summary>
+    private async Task WaitUntilContentRemovedAsync(Guid messageId)
+    {
+        await WaitUntilAsync(async () =>
+        {
+            await using var db = await server.CreateDbContextAsync();
+            var message = await db.Messages.Include(m => m.Recipients).SingleAsync(m => m.Id == messageId);
+            return message.Ciphertext is null && message.Iv is null && message.Signature is null
+                && message.ContentHash.Length == 64
+                && message.Recipients.All(r => r.WrappedKey is null && r.DeliveredAt != null);
+        });
     }
 }

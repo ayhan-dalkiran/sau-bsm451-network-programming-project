@@ -36,6 +36,7 @@ loop for each recipient u != Alice
     O -> O : verify sig + hash, unwrap K, decrypt
     O -> S : ACK {msgId}
     S -> DB : UPDATE delivered_at = now()
+    S -> DB : if it was the last pending recipient:\nNULL content and wrapped keys, keep content_hash
   else u disconnected after step 4
     S -> S : keep pending (see 06)
   end

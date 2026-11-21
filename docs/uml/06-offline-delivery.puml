@@ -29,6 +29,9 @@ else n pending messages
     B -> B : verify sig + hash, unwrap K, decrypt
     B -> S : ACK {msgId}
     S -> DB : UPDATE message_recipients\nSET delivered_at = now()\nWHERE message_id = msgId AND recipient_id = bob
+    opt no recipient of msgId is pending any more
+      S -> DB : SET ciphertext, iv, signature,\nwrapped_key = NULL (content_hash is kept)
+    end
   end
   B --> Bob : show messages, marked\n"received while you were offline"
 end

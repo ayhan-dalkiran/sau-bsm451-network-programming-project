@@ -44,6 +44,7 @@ alt Bob is online
   B --> Bob : show message
   B -> S : ACK {msgId}
   S -> DB : UPDATE message_recipients\nSET delivered_at = now()
+  S -> DB : no recipient pending:\nSET ciphertext, iv, signature, wrapped_key = NULL\n(content_hash is kept)
 else Bob is offline
   S -> S : keep row pending\n(delivered_at = NULL)
   note right of S : delivered at Bob's next login\n(see 06)

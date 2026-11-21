@@ -6,6 +6,7 @@ C#/.NET 10 TCP server for the BSM-451 secure messaging project. It implements th
 - **End-to-end encryption:** clients encrypt with AES-256-GCM and wrap the key per recipient with RSA-OAEP. The server only stores and relays ciphertext.
 - **Integrity:** the server verifies every message's RSA-PSS signature and stores `SHA-256(ciphertext || iv)` as `content_hash`.
 - **Offline delivery:** messages stay pending per recipient until the client sends ACK, and are pushed again at the next login.
+- **Minimal retention:** ciphertext, IV, signature and wrapped keys are kept only while some recipient has not ACKed. Once all have, only `content_hash` and the metadata remain.
 - **Database:** PostgreSQL through EF Core (Npgsql).
 
 ## Layout
@@ -110,4 +111,4 @@ The body is `{messageId, target, ciphertext, iv, wrappedKeys, signature, timesta
 
 `target` is the recipient's username (direct), the group id as a string (group), or `*` (broadcast). The server rejects the message if the wrapped keys don't match the recipients exactly (`KEYS_MISMATCH`, or `MEMBERS_CHANGED` for groups) or if the signature fails (`BAD_SIGNATURE`).
 
-Receivers get `DELIVER {messageId, from, type, target, ciphertext, iv, wrappedKey, signature, timestamp, contentHash}`. They should verify the signature with the sender's certificate, check `contentHash`, decrypt, then send `ACK`. A message may arrive twice (for example after a reconnect before the ACK), so clients should ignore message ids they have already shown.
+Receivers get `DELIVER {messageId, from, type, target, ciphertext, iv, wrappedKey, signature, timestamp, contentHash}`. They should verify the signature with the sender's certificate, check `contentHash`, decrypt, then send `ACK`. When every recipient has ACKed, the server deletes the message content and keeps only its hash, so clients must keep their own history. A message may arrive twice (for example after a reconnect before the ACK), so clients should ignore message ids they have already shown.

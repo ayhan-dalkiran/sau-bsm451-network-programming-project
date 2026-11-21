@@ -46,11 +46,14 @@ public sealed class Message
 
     public long? GroupId { get; set; }
     public ChatGroup? Group { get; set; }
-    public required byte[] Ciphertext { get; set; }
-    public required byte[] Iv { get; set; }
-    public required byte[] Signature { get; set; }
 
-    /// <summary>SHA-256(ciphertext || iv), lowercase hex.</summary>
+    // Ciphertext, Iv and Signature are kept only while some recipient has not ACKed the message.
+    // After that they are set to null and only ContentHash remains. See MessageRouter.PurgeDeliveredAsync.
+    public byte[]? Ciphertext { get; set; }
+    public byte[]? Iv { get; set; }
+    public byte[]? Signature { get; set; }
+
+    /// <summary>SHA-256(ciphertext || iv), lowercase hex. Kept after the content is removed.</summary>
     public required string ContentHash { get; set; }
 
     /// <summary>Client timestamp (Unix milliseconds) covered by the signature.</summary>
@@ -66,7 +69,9 @@ public sealed class MessageRecipient
     public Message Message { get; set; } = null!;
     public long RecipientId { get; set; }
     public User Recipient { get; set; } = null!;
-    public required byte[] WrappedKey { get; set; }
+
+    /// <summary>Null once every recipient has ACKed the message.</summary>
+    public byte[]? WrappedKey { get; set; }
 
     /// <summary>Null until the recipient ACKs the message.</summary>
     public DateTime? DeliveredAt { get; set; }

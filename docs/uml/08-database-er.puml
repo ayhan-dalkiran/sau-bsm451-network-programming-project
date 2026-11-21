@@ -38,9 +38,9 @@ entity messages {
   * type : VARCHAR(10) -- DIRECT | GROUP | BROADCAST
   * target : VARCHAR(64) -- username, group id or "*"
   group_id : BIGINT <<FK groups>>
-  * ciphertext : BYTEA
-  * iv : BYTEA
-  * signature : BYTEA
+  ciphertext : BYTEA -- NULL once delivered to all
+  iv : BYTEA -- NULL once delivered to all
+  signature : BYTEA -- NULL once delivered to all
   * content_hash : CHAR(64) -- SHA-256 hex
   * sent_at : BIGINT -- client Unix ms, signed
   * created_at : TIMESTAMP -- server time
@@ -50,7 +50,7 @@ entity message_recipients {
   * message_id : UUID <<PK, FK messages>>
   * recipient_id : BIGINT <<PK, FK users>>
   --
-  * wrapped_key : BYTEA
+  wrapped_key : BYTEA -- NULL once delivered to all
   delivered_at : TIMESTAMP -- NULL = pending
 }
 
@@ -66,13 +66,16 @@ note bottom of message_recipients
   Index on (recipient_id, delivered_at) makes the
   "pending messages at login" query fast.
   The sender also gets a row (delivered_at = now)
-  so they can decrypt their own history.
+  so the key set matches the recipients exactly.
 end note
 
 note right of messages
   content_hash = SHA-256(ciphertext || iv).
   Only ciphertext is stored; the server
-  never has the plaintext.
+  never has the plaintext. When every
+  recipient has ACKed, ciphertext, iv,
+  signature and all wrapped keys are set
+  to NULL; content_hash stays.
 end note
 
 @enduml

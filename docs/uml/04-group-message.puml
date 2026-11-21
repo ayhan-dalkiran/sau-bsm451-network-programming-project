@@ -53,6 +53,7 @@ else valid
       M -> M : verify sig + hash, unwrap K, decrypt
       M -> S : ACK {msgId}
       S -> DB : UPDATE delivered_at = now()\nWHERE message = msgId AND recipient = m
+      S -> DB : if it was the last pending recipient:\nNULL content and wrapped keys, keep content_hash
     else m is offline
       S -> S : keep pending (see 06)
     end

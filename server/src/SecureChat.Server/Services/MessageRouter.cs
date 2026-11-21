@@ -12,7 +12,8 @@ namespace SecureChat.Server.Services;
 /// <summary>
 /// Stores and delivers end-to-end encrypted messages. The server never sees plaintext: it checks that the
 /// wrapped keys cover exactly the right recipients and that the sender's signature is valid, then stores the
-/// ciphertext with its SHA-256 hash. See docs/uml/03 to 06.
+/// ciphertext with its SHA-256 hash. Once every recipient has ACKed, the ciphertext, IV, signature and wrapped
+/// keys are removed and only the hash and metadata remain. See docs/uml/03 to 06.
 /// </summary>
 public sealed class MessageRouter(
     IDbContextFactory<ChatDbContext> dbFactory,
@@ -58,6 +59,9 @@ public sealed class MessageRouter(
 
         var now = DateTime.UtcNow;
         string contentHash = MessageSigning.ContentHash(request.Ciphertext, request.Iv);
+        // With no recipient besides the sender (a group or broadcast of one), nobody will ever fetch the
+        // content, so only the hash is stored.
+        bool keepContent = recipients.Any(u => u.Id != senderUser.Id);
         db.Messages.Add(new Message
         {
             Id = request.MessageId,
@@ -65,16 +69,16 @@ public sealed class MessageRouter(
             Type = type,
             Target = request.Target,
             GroupId = groupId,
-            Ciphertext = request.Ciphertext,
-            Iv = request.Iv,
-            Signature = request.Signature,
+            Ciphertext = keepContent ? request.Ciphertext : null,
+            Iv = keepContent ? request.Iv : null,
+            Signature = keepContent ? request.Signature : null,
             ContentHash = contentHash,
             SentAt = request.Timestamp,
             CreatedAt = now,
             Recipients = recipients.Select(u => new MessageRecipient
             {
                 Recipient = u,
-                WrappedKey = request.WrappedKeys[u.Username],
+                WrappedKey = keepContent ? request.WrappedKeys[u.Username] : null,
                 // The sender's own copy is for reading history, so it never counts as pending.
                 DeliveredAt = u.Id == senderUser.Id ? now : null,
             }).ToList(),
@@ -116,10 +120,11 @@ public sealed class MessageRouter(
         var pending = await db.MessageRecipients
             .Where(r => r.Recipient.Username == username && r.DeliveredAt == null)
             .OrderBy(r => r.Message.CreatedAt)
+            // A pending row always has its content; it is only removed once no row is pending.
             .Select(r => new DeliverMessage(
                 r.MessageId, r.Message.Sender.Username, r.Message.Type, r.Message.Target,
-                r.Message.Ciphertext, r.Message.Iv, r.WrappedKey,
-                r.Message.Signature, r.Message.SentAt, r.Message.ContentHash))
+                r.Message.Ciphertext!, r.Message.Iv!, r.WrappedKey!,
+                r.Message.Signature!, r.Message.SentAt, r.Message.ContentHash))
             .ToListAsync(ct);
 
         await session.SendAsync(Packet.Create(PacketType.Pending, new PendingNotice(pending.Count)));
@@ -140,6 +145,37 @@ public sealed class MessageRouter(
         await db.MessageRecipients
             .Where(r => r.MessageId == messageId && r.Recipient.Username == username && r.DeliveredAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.DeliveredAt, DateTime.UtcNow), ct);
+
+        // Runs after the ACK update has committed, so when the last two recipients ACK at the same time,
+        // the later purge sees both and removes the content.
+        await PurgeDeliveredAsync(db, messageId, ct);
+    }
+
+    /// <summary>
+    /// Removes the ciphertext, IV, signature and wrapped keys of messages that every recipient has ACKed,
+    /// keeping only the metadata and content_hash. With no id, it does this for every such message
+    /// (used at startup for messages delivered before this rule existed).
+    /// </summary>
+    public static async Task PurgeDeliveredAsync(ChatDbContext db, Guid? messageId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        await db.MessageRecipients
+            .Where(r => (messageId == null || r.MessageId == messageId)
+                && r.WrappedKey != null
+                && !r.Message.Recipients.Any(other => other.DeliveredAt == null))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.WrappedKey, (byte[]?)null), ct);
+
+        await db.Messages
+            .Where(m => (messageId == null || m.Id == messageId)
+                && m.Ciphertext != null
+                && !m.Recipients.Any(r => r.DeliveredAt == null))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(m => m.Ciphertext, (byte[]?)null)
+                .SetProperty(m => m.Iv, (byte[]?)null)
+                .SetProperty(m => m.Signature, (byte[]?)null), ct);
+
+        await tx.CommitAsync(ct);
     }
 
     private static void ValidateShape(SendMessageRequest request)
