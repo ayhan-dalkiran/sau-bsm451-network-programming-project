@@ -23,21 +23,79 @@ tests/SecureChat.Server.Tests/  Integration tests over real TLS sockets, plus Te
 
 ## Running with Docker
 
-[compose.yaml](compose.yaml) runs PostgreSQL 17 and the server:
+[compose.yaml](compose.yaml) runs one chat server (`chat`, port 9000) and its PostgreSQL 17 database:
 
 ```sh
 cd server
 docker compose up -d --build
-docker compose logs -f server
-docker compose cp server:/app/data/ca.crt ./ca.crt    # give this to clients
+docker compose ps                                      # chat should be "healthy"
+docker compose logs -f chat
+docker compose cp chat:/app/data/ca.crt ./ca.crt       # give this to the clients
 docker compose exec db psql -U securechat              # SQL shell
 docker compose down                                    # stop (data is kept)
-docker compose down -v                                 # stop and delete database + CA
+docker compose down -v                                 # stop and delete the database and CA
 ```
 
-For clients on other machines, create `server/.env` with `SERVER_HOST=<your LAN IP>` before starting, so the server certificate is valid for that address. Set `POSTGRES_PASSWORD` there as well for anything beyond local development.
+### Several chat servers
 
-The CA lives in the `serverdata` volume and the database in `pgdata`, so both survive rebuilds.
+To run more chat servers on one machine, start the same compose file again under another project name (`-p`). Compose prefixes containers, volumes and the network with the project name, so each project is a separate stack with its own PostgreSQL, CA and users. An account registered on one server does not exist on another, and each server's clients need that server's `ca.crt`.
+
+Give each extra server an env file with its own host ports, for example `chat-b.env` next to `compose.yaml`:
+
+```sh
+POSTGRES_PASSWORD=<a long random password>
+SERVER_HOST=<public IP or DNS name>
+CHAT_PORT=9001
+POSTGRES_LOCAL_PORT=5433
+```
+
+Then use `-p` and `--env-file` on every command for that server:
+
+```sh
+docker compose up -d --build                                       # first server: project "server", .env
+docker compose -p chat-b --env-file chat-b.env up -d --no-build    # second server, same image
+docker compose -p chat-b --env-file chat-b.env logs -f chat
+docker compose -p chat-b --env-file chat-b.env cp chat:/app/data/ca.crt ./chat-b-ca.crt
+docker compose -p chat-b --env-file chat-b.env down                # stops only chat-b
+```
+
+Keep the first server on the default project name (`server`, the folder name) and `.env`. Its volumes are `server_pgdata` and `server_serverdata`, so starting it under another name would create an empty CA and database. `docker compose ls` lists the running projects.
+
+If you are upgrading from the earlier setup with `chat1` and `chat2` in one file, run `docker compose up -d --build --remove-orphans` once. `chat` takes over `chat1`'s database and CA volume, so its accounts and `ca.crt` keep working. `chat2`'s database (`securechat_chat2` in `server_pgdata`) and CA volume (`server_chat2data`) are kept but no longer used.
+
+## Deploying to a server
+
+The target machine needs Docker with the Compose plugin. Open each chat server's port (9000, 9001, ...) in the firewall. PostgreSQL is only bound to `127.0.0.1` and should stay closed.
+
+1. Create `server/.env` on the target machine (and one env file per extra chat server, as above):
+
+   ```sh
+   POSTGRES_PASSWORD=<a long random password>
+   SERVER_HOST=<public IP or DNS name clients connect to>
+   # Optional: change the host port
+   # CHAT_PORT=9000
+   ```
+
+   `SERVER_HOST` is written into the server certificate, so clients must connect with exactly that name or IP. `POSTGRES_PASSWORD` only takes effect when the database volume is first created. Set it before the first start.
+
+2. Get the image onto the machine. Pick one:
+
+   - **Build on the server:** copy or clone the `server/` folder there and run `docker compose up -d --build`.
+   - **Build elsewhere, copy only the image:** on your machine, `docker compose build` and `docker save securechat-server:latest | ssh <host> docker load`. On the server you need only `compose.yaml` and the env files. Start with `docker compose up -d --no-build`.
+   - **Registry:** tag and push the image, set `SECURECHAT_IMAGE=<registry>/securechat-server:<tag>` in each env file, then `docker compose pull` and `docker compose up -d --no-build`.
+
+3. Give the clients the CA: `docker compose cp chat:/app/data/ca.crt ./ca.crt`, and the same with `-p` and `--env-file` for each extra server.
+
+The containers restart automatically after a crash or reboot (`restart: unless-stopped`), and logs are capped at 3 × 10 MB per container. To update, rebuild or pull the image and run `docker compose up -d` again for each project. The CAs and databases live in volumes and survive this.
+
+**Back up** each server's CA volume and database. Losing a CA means every user of that server has to register again:
+
+```sh
+docker compose exec -T db pg_dumpall -U securechat > securechat-backup.sql
+docker run --rm -v server_serverdata:/data -v "$PWD":/backup debian:13.7 tar czf /backup/server-ca.tgz -C /data .
+```
+
+(Volume names are prefixed with the project name: `server_` for the first server, `chat-b_` for one started with `-p chat-b`.)
 
 ## Running locally (development)
 

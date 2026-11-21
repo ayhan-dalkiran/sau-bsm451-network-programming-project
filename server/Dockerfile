@@ -11,6 +11,12 @@ COPY src/ src/
 RUN dotnet publish src/SecureChat.Server/SecureChat.Server.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0
+# The image already has TLS, ICU, tzdata and the non-root "app" user. Only GSSAPI is missing:
+# the networking stack loads libgssapi-krb5 at startup and logs an error without it.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY --from=build /app .
 

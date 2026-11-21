@@ -1,14 +1,20 @@
-# Start:  docker compose up -d --build      (from the server/ folder)
-# Logs:   docker compose logs -f server
-# CA certificate for clients:  docker compose cp server:/app/data/ca.crt ./ca.crt
+# Runs one chat server and its PostgreSQL database. For more chat servers on the same machine, start
+# this file again under another project name with its own env file; see README.md, "Several chat servers".
 #
-# Optional .env file next to this one:
-#   POSTGRES_PASSWORD=...        database password (default: securechat-dev)
-#   SERVER_HOST=192.168.1.20     LAN IP or host name other machines use to reach the server
+# Start:  docker compose up -d --build      (from the server/ folder)
+# Logs:   docker compose logs -f chat
+# CA certificate for clients:  docker compose cp chat:/app/data/ca.crt ./ca.crt
+#
+# Optional .env file next to this one (or another file passed with --env-file):
+#   POSTGRES_PASSWORD=...        database password (default: securechat-dev). Set it on a real server.
+#   SERVER_HOST=203.0.113.10     public IP or DNS name clients use to reach this machine
+#   CHAT_PORT=9000               host port of the chat server
+#   POSTGRES_LOCAL_PORT=5432     host port for database tools, bound to 127.0.0.1 only
 
 services:
   db:
-    image: postgres:17
+    # Debian 13 (trixie) variant of the official image.
+    image: postgres:17-trixie
     environment:
       POSTGRES_DB: securechat
       POSTGRES_USER: securechat
@@ -22,26 +28,48 @@ services:
       retries: 30
     # Only reachable from this machine; used by `dotnet test` and database tools.
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_LOCAL_PORT:-5432}:5432"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
 
-  server:
+  chat:
+    # Shared by every project started from this file. Set SECURECHAT_IMAGE to use an image from a registry.
+    image: ${SECURECHAT_IMAGE:-securechat-server:latest}
     build: .
     depends_on:
       db:
         condition: service_healthy
     environment:
-      Database__ConnectionString: "Host=db;Database=securechat;Username=securechat;Password=${POSTGRES_PASSWORD:-securechat-dev}"
+      Server__Port: "9000"
       Server__HostNames__0: localhost
       Server__HostNames__1: 127.0.0.1
       Server__HostNames__2: ${SERVER_HOST:-localhost}
+      Database__ConnectionString: "Host=db;Database=securechat;Username=securechat;Password=${POSTGRES_PASSWORD:-securechat-dev}"
+    # Always 9000 inside the container; change CHAT_PORT to move the host port.
     ports:
-      - "9000:9000"
+      - "${CHAT_PORT:-9000}:9000"
     volumes:
-      # Keeps the CA across rebuilds. Losing it invalidates every issued client certificate.
+      # CA key and certificate. Losing it invalidates every client certificate this server issued.
       - serverdata:/app/data
+    healthcheck:
+      # The server speaks TLS, so only check that the port accepts TCP connections.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
 
+# Prefixed with the project name (default "server", the folder name), so each project has its own.
 volumes:
   pgdata:
   serverdata:

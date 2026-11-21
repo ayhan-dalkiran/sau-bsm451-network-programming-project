@@ -12,17 +12,17 @@ node "User machine (one per user)" as UM {
 }
 
 node "Server machine" as SM {
-  component "Chat server" as SRV {
+  component "Chat server container\n(one per chat server, own port)" as SRV {
     [ChatServer\n(TCP listener)] as L
     [ClientSession x N] as CS
     [MessageRouter]
     [AuthService]
     [CertificateAuthority]
   }
-  file "CA private key\n+ CA certificate" as CAK
+  file "CA private key\n+ CA certificate\n(one volume per chat server)" as CAK
 }
 
-database "PostgreSQL" as DB {
+database "PostgreSQL\n(one database per chat server)" as DB {
   [users]
   [groups]
   [group_members]
@@ -31,7 +31,7 @@ database "PostgreSQL" as DB {
 }
 
 [CryptoService] --> KS
-[ClientConnection] <--> L : TCP + mutual TLS\n(e.g. port 9000)
+[ClientConnection] <--> L : TCP + mutual TLS\n(port 9000, 9001, ...)
 L --> CS
 CS --> [MessageRouter]
 CS --> [AuthService]
