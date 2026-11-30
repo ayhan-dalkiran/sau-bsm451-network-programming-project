@@ -1,6 +1,10 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/crypto/cert_verifier.dart';
 import '../../l10n/app_localizations.dart';
 import '../../state/settings.dart';
 
@@ -25,10 +29,41 @@ class _ServerSettingsScreenState extends ConsumerState<ServerSettingsScreen> {
     super.dispose();
   }
 
+  /// Reads the certificate from a file: ca.crt, or any text or Markdown file that contains it.
+  Future<void> _pickFile() async {
+    final l = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final file = await FilePicker.pickFile();
+    if (file == null) return;
+
+    final pem = extractCertificatePem(utf8.decode(await file.readAsBytes(), allowMalformed: true));
+    if (pem == null) {
+      messenger.showSnackBar(SnackBar(content: Text(l.errCaFile)));
+      return;
+    }
+    setState(() => _ca.text = pem);
+  }
+
   void _save() {
+    final l = AppLocalizations.of(context);
     final port = int.tryParse(_port.text.trim());
     if (_host.text.trim().isEmpty || port == null || port < 1 || port > 65535) return;
-    ref.read(settingsProvider.notifier).setServer(host: _host.text.trim(), port: port, caPem: _ca.text.trim());
+
+    // Pasted text may carry more than the certificate (a Markdown note, comments); keep only the certificate.
+    var ca = _ca.text.trim();
+    if (ca.isNotEmpty) {
+      final pem = extractCertificatePem(ca);
+      try {
+        if (pem == null) throw const CertificateException('No certificate in the text.');
+        ParsedCertificate.fromPem(pem);
+        ca = pem;
+      } on CertificateException {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.errCaFile)));
+        return;
+      }
+    }
+
+    ref.read(settingsProvider.notifier).setServer(host: _host.text.trim(), port: port, caPem: ca);
     Navigator.of(context).pop();
   }
 
@@ -46,6 +81,12 @@ class _ServerSettingsScreenState extends ConsumerState<ServerSettingsScreen> {
             controller: _port,
             keyboardType: TextInputType.number,
             decoration: InputDecoration(labelText: l.port),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _pickFile,
+            icon: const Icon(Icons.upload_file),
+            label: Text(l.caFromFile),
           ),
           const SizedBox(height: 12),
           TextField(

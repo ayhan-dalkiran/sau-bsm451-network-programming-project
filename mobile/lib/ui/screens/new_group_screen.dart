@@ -19,6 +19,7 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
   final _member = TextEditingController();
   final _members = <String>[];
   var _busy = false;
+  var _checking = false;
 
   @override
   void dispose() {
@@ -27,10 +28,27 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
     super.dispose();
   }
 
-  void _add(String username) {
+  /// Adds a member once the server confirms the user exists, so a typo cannot end up in the group.
+  /// People picked from the online list are known to exist and skip the check.
+  Future<void> _add(String username, {bool known = false}) async {
     final user = username.trim();
-    final me = ref.read(sessionProvider)?.username;
-    if (user.isEmpty || user == me || _members.contains(user)) return;
+    final client = ref.read(sessionProvider);
+    if (client == null || user.isEmpty || user == client.username || _members.contains(user) || _checking) return;
+
+    if (!known) {
+      final l = AppLocalizations.of(context);
+      final messenger = ScaffoldMessenger.of(context);
+      setState(() => _checking = true);
+      try {
+        await client.verifyUser(user);
+      } catch (e) {
+        messenger.showSnackBar(SnackBar(content: Text(errorText(l, e))));
+        return;
+      } finally {
+        if (mounted) setState(() => _checking = false);
+      }
+      if (!mounted) return;
+    }
     setState(() => _members.add(user));
     _member.clear();
   }
@@ -80,7 +98,12 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
             decoration: InputDecoration(
               hintText: l.addMemberHint,
               prefixIcon: const Icon(Icons.person_add_alt),
-              suffixIcon: IconButton(icon: const Icon(Icons.add), onPressed: () => _add(_member.text)),
+              suffixIcon: _checking
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                    )
+                  : IconButton(icon: const Icon(Icons.add), onPressed: () => _add(_member.text)),
             ),
           ),
           if (suggestions.isNotEmpty) ...[
@@ -88,7 +111,7 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
             Text(l.onlineNow, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
             Wrap(
               spacing: 8,
-              children: [for (final u in suggestions) ActionChip(label: Text(u), onPressed: () => _add(u))],
+              children: [for (final u in suggestions) ActionChip(label: Text(u), onPressed: () => _add(u, known: true))],
             ),
           ],
           const SizedBox(height: 16),

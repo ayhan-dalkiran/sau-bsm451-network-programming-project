@@ -54,7 +54,20 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get caCertificateHelp =>
-      'Bağlandığın sunucudaki ca.crt dosyasının içeriğini yapıştır.';
+      'Bağlandığın sunucunun ca.crt dosyasını seç ya da içeriğini yapıştır. Sertifikayı içeren bir metin ya da Markdown dosyası da olur.';
+
+  @override
+  String get caFromFile => 'Dosya seç';
+
+  @override
+  String get errCaFile =>
+      'Sertifika bulunamadı. Sunucunun ca.crt dosyasını ya da onu içeren bir dosyayı seç.';
+
+  @override
+  String get rememberMe => 'Beni 30 gün hatırla';
+
+  @override
+  String get jumpToLatest => 'En son mesajlar';
 
   @override
   String get save => 'Kaydet';

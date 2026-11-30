@@ -23,6 +23,8 @@ class SecureChatApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     final signedIn = ref.watch(sessionProvider) != null;
+    // Remembered credentials are tried once at start-up; the splash screen covers that short wait.
+    final restoring = ref.watch(restoreProvider).isLoading;
 
     return MaterialApp(
       onGenerateTitle: (context) => AppLocalizations.of(context).appName,
@@ -38,7 +40,11 @@ class SecureChatApp extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      home: signedIn ? const HomeScreen() : const LoginScreen(),
+      home: restoring
+          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          : signedIn
+              ? const HomeScreen()
+              : const LoginScreen(),
     );
   }
 }

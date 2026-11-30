@@ -22,6 +22,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _password = TextEditingController();
   var _registering = false;
   var _busy = false;
+  var _remember = false;
   String? _error;
 
   @override
@@ -41,7 +42,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final session = ref.read(sessionProvider.notifier);
     try {
       final username = _username.text.trim();
-      _registering ? await session.register(username, _password.text) : await session.login(username, _password.text);
+      _registering
+          ? await session.register(username, _password.text, remember: _remember)
+          : await session.login(username, _password.text, remember: _remember);
     } catch (e) {
       if (mounted) setState(() => _error = errorText(l, e));
     } finally {
@@ -96,11 +99,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     decoration: InputDecoration(labelText: l.password, helperText: _registering ? l.passwordRule : null),
                     validator: (v) => (v ?? '').length >= 8 && v!.length <= 128 ? null : l.passwordRule,
                   ),
+                  CheckboxListTile(
+                    value: _remember,
+                    onChanged: _busy ? null : (v) => setState(() => _remember = v ?? false),
+                    title: Text(l.rememberMe),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                  ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error)),
                   ],
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     height: 48,

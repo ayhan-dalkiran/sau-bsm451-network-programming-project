@@ -13,6 +13,16 @@ class CertificateException implements Exception {
   String toString() => message;
 }
 
+/// Finds the first PEM certificate inside [text], which may be a ca.crt or any file that contains one,
+/// such as a Markdown note with the certificate in a code block. Returns null when there is none.
+String? extractCertificatePem(String text) {
+  final match = RegExp(r'-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----').firstMatch(text);
+  if (match == null) return null;
+  // Indentation and Windows line endings from the surrounding file would break the base64 body.
+  final lines = match[0]!.split(RegExp(r'\r?\n')).map((l) => l.trim()).where((l) => l.isNotEmpty);
+  return '${lines.join('\n')}\n';
+}
+
 /// The parts of an X.509 certificate the client needs.
 class ParsedCertificate {
   const ParsedCertificate({

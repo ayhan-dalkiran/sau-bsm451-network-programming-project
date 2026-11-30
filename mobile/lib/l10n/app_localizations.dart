@@ -185,8 +185,32 @@ abstract class AppLocalizations {
   /// No description provided for @caCertificateHelp.
   ///
   /// In en, this message translates to:
-  /// **'Paste the contents of ca.crt from the server you connect to.'**
+  /// **'Choose the ca.crt of the server you connect to, or paste its contents. A text or Markdown file that contains the certificate works too.'**
   String get caCertificateHelp;
+
+  /// No description provided for @caFromFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a file'**
+  String get caFromFile;
+
+  /// No description provided for @errCaFile.
+  ///
+  /// In en, this message translates to:
+  /// **'No certificate was found. Choose the server\'s ca.crt or a file that contains it.'**
+  String get errCaFile;
+
+  /// No description provided for @rememberMe.
+  ///
+  /// In en, this message translates to:
+  /// **'Remember me for 30 days'**
+  String get rememberMe;
+
+  /// No description provided for @jumpToLatest.
+  ///
+  /// In en, this message translates to:
+  /// **'Latest messages'**
+  String get jumpToLatest;
 
   /// No description provided for @save.
   ///

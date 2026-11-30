@@ -19,27 +19,62 @@ class ChatScreen extends ConsumerStatefulWidget {
 }
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
+  /// How far from the newest message the list must be scrolled before the jump button shows.
+  static const _jumpButtonOffset = 300.0;
+
   final _input = TextEditingController();
+  final _scroll = ScrollController();
+  var _showJump = false;
+
+  /// Messages that arrived from others while the list was scrolled up; shown on the jump button.
+  var _missed = 0;
 
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _markRead();
   }
 
   @override
   void dispose() {
+    _scroll.dispose();
     _input.dispose();
     super.dispose();
   }
 
   void _markRead() => ref.read(sessionProvider)?.db.markRead(widget.chatId);
 
+  /// The list is reversed, so offset 0 is the newest message at the bottom.
+  void _onScroll() {
+    final away = _scroll.offset > _jumpButtonOffset;
+    if (away != _showJump || (!away && _missed != 0)) {
+      setState(() {
+        _showJump = away;
+        if (!away) _missed = 0;
+      });
+    }
+  }
+
+  void _jumpToLatest() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+  }
+
+  void _onNewMessages(List<StoredMessage>? before, List<StoredMessage>? after) {
+    _markRead();
+    final added = (after?.length ?? 0) - (before?.length ?? 0);
+    if (_showJump && added > 0 && after!.last.outgoing == false) {
+      setState(() => _missed += added);
+    }
+  }
+
   void _send() {
     final text = _input.text.trim();
     if (text.isEmpty) return;
     _input.clear();
     ref.read(sessionProvider)?.sendText(widget.chatId, text);
+    _jumpToLatest();
   }
 
   @override
@@ -51,7 +86,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final messages = ref.watch(messagesProvider(widget.chatId)).value ?? const <StoredMessage>[];
 
     // New messages arrive while the chat is open; they count as read.
-    ref.listen(messagesProvider(widget.chatId), (_, _) => _markRead());
+    ref.listen(messagesProvider(widget.chatId), (before, after) => _onNewMessages(before?.value, after.value));
 
     final isBroadcast = chat?.kind == ChatKind.broadcast;
     final title = isBroadcast ? l.broadcastTitle : (chat?.title ?? '');
@@ -95,7 +130,36 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         color: colors.wallpaper,
         child: Column(
           children: [
-            Expanded(child: _MessageList(messages: messages, chat: chat, onRetry: (m) => ref.read(sessionProvider)?.resend(m))),
+            Expanded(
+              child: Stack(
+                children: [
+                  _MessageList(
+                    controller: _scroll,
+                    messages: messages,
+                    chat: chat,
+                    onRetry: (m) => ref.read(sessionProvider)?.resend(m),
+                  ),
+                  if (_showJump)
+                    Positioned(
+                      right: 12,
+                      bottom: 12,
+                      child: Badge(
+                        isLabelVisible: _missed > 0,
+                        label: Text('$_missed'),
+                        backgroundColor: Theme.of(context).colorScheme.primary,
+                        child: FloatingActionButton.small(
+                          heroTag: null,
+                          tooltip: l.jumpToLatest,
+                          backgroundColor: colors.incoming,
+                          foregroundColor: colors.subtle,
+                          onPressed: _jumpToLatest,
+                          child: const Icon(Icons.keyboard_arrow_down, size: 28),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
             _InputBar(controller: _input, hint: l.typeMessage, onSend: _send),
           ],
         ),
@@ -105,8 +169,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 }
 
 class _MessageList extends StatelessWidget {
-  const _MessageList({required this.messages, required this.chat, required this.onRetry});
+  const _MessageList({required this.controller, required this.messages, required this.chat, required this.onRetry});
 
+  final ScrollController controller;
   final List<StoredMessage> messages;
   final Chat? chat;
   final void Function(StoredMessage) onRetry;
@@ -130,6 +195,7 @@ class _MessageList extends StatelessWidget {
     }
 
     return ListView.builder(
+      controller: controller,
       reverse: true,
       padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: rows.length,
@@ -142,7 +208,7 @@ class _MessageList extends StatelessWidget {
     final days = DateUtils.dateOnly(DateTime.now()).difference(date).inDays;
     if (days == 0) return l.today;
     if (days == 1) return l.yesterday;
-    return DateFormat.yMMMd().format(date);
+    return DateFormat('dd.MM.yyyy').format(date);
   }
 }
 

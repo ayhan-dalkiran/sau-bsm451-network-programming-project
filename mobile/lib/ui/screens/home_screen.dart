@@ -160,6 +160,6 @@ class _ChatTile extends StatelessWidget {
     final days = today.difference(DateUtils.dateOnly(time)).inDays;
     if (days == 0) return DateFormat.Hm().format(time);
     if (days == 1) return l.yesterday;
-    return DateFormat.yMd().format(time);
+    return DateFormat('dd.MM.yyyy').format(time);
   }
 }

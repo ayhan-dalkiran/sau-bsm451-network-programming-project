@@ -54,7 +54,20 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get caCertificateHelp =>
-      'Paste the contents of ca.crt from the server you connect to.';
+      'Choose the ca.crt of the server you connect to, or paste its contents. A text or Markdown file that contains the certificate works too.';
+
+  @override
+  String get caFromFile => 'Choose a file';
+
+  @override
+  String get errCaFile =>
+      'No certificate was found. Choose the server\'s ca.crt or a file that contains it.';
+
+  @override
+  String get rememberMe => 'Remember me for 30 days';
+
+  @override
+  String get jumpToLatest => 'Latest messages';
 
   @override
   String get save => 'Save';

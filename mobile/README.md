@@ -67,7 +67,7 @@ docker compose cp chat:/app/data/ca.crt ./ca.crt
 cat server/data/ca.crt
 ```
 
-Paste its contents in the app under **Server → CA certificate**. Until then, login and registration fail with "No CA certificate". Each server has its own CA, so when you switch servers, paste that server's `ca.crt`. If the server's `data/` folder (or CA volume) is deleted, a new CA is created and the app needs the new `ca.crt`; old accounts stop working.
+In the app, open **Server** (the server icon on the sign-in screen), then either tap **Choose a file** and pick the `ca.crt`, or paste its contents into **CA certificate**. Any text or Markdown file that contains the certificate works too; only the certificate is taken from it. Until then, login and registration fail with "No CA certificate". Each server has its own CA, so when you switch servers, give the app that server's `ca.crt`. If the server's `data/` folder (or CA volume) is deleted, a new CA is created and the app needs the new `ca.crt`; old accounts stop working.
 
 ### 3. Run the app
 

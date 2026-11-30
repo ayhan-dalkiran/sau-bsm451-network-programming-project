@@ -290,6 +290,11 @@ class ChatClient {
     }
   }
 
+  /// Checks that [user] exists (GET_CERT) without opening a chat. Throws [ServerError] USER_NOT_FOUND.
+  Future<void> verifyUser(String user) async {
+    await _certFor(user);
+  }
+
   /// Checks that [user] exists (GET_CERT) and opens a chat with them. Throws [ServerError] USER_NOT_FOUND.
   Future<String> startChat(String user) async {
     await _certFor(user);
