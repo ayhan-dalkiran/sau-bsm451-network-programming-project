@@ -1,0 +1,52 @@
+{
+  "name": "SecureChat mobile (Flutter + Android)",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "remoteUser": "vscode",
+
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "lts" },
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+  },
+
+  // Host networking lets adb inside the container use the host's adb server (USB phones and
+  // emulators started on the host show up as-is) and lets the app reach a chat server on the host.
+  // /dev/bus/usb is for when no adb server runs on the host and the container talks to USB itself.
+  "runArgs": [
+    "--network=host",
+    "--device-cgroup-rule=c 189:* rmw"
+  ],
+
+  "mounts": [
+    "source=/dev/bus/usb,target=/dev/bus/usb,type=bind",
+    "source=securechat-gradle-cache,target=/home/vscode/.gradle,type=volume",
+    "source=securechat-pub-cache,target=/home/vscode/.pub-cache,type=volume",
+    "source=securechat-claude-config,target=/home/vscode/.claude,type=volume"
+  ],
+
+  "containerEnv": {
+    // Keeps Claude Code's login and settings in the volume above, so they survive rebuilds.
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+  },
+
+  "postCreateCommand": "cd mobile && flutter pub get && flutter doctor",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "Dart-Code.dart-code",
+        "Dart-Code.flutter",
+        "anthropic.claude-code",
+        "vscjava.vscode-gradle",
+        "redhat.vscode-yaml"
+      ],
+      "settings": {
+        "dart.flutterSdkPath": "/opt/flutter",
+        "dart.checkForSdkUpdates": false,
+        "dart.debugExternalPackageLibraries": false,
+        "dart.debugSdkLibraries": false
+      }
+    }
+  }
+}
