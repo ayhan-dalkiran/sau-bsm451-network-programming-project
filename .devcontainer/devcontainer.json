@@ -1,5 +1,5 @@
 {
-  "name": "SecureChat mobile (Flutter + Android)",
+  "name": "SecureChat (Flutter + Android + .NET)",
   "build": {
     "dockerfile": "Dockerfile"
   },
@@ -7,7 +7,12 @@
 
   "features": {
     "ghcr.io/devcontainers/features/node:1": { "version": "lts" },
-    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {},
+    // .NET 10 SDK for server/ (SecureChat.Server targets net10.0).
+    "ghcr.io/devcontainers/features/dotnet:2": { "version": "10.0" },
+    // Docker CLI + compose talking to the host's Docker daemon, for `docker compose up -d db`
+    // (the server tests need that PostgreSQL on localhost:5432).
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
   },
 
   // Host networking lets adb inside the container use the host's adb server (USB phones and
@@ -22,15 +27,18 @@
     "source=/dev/bus/usb,target=/dev/bus/usb,type=bind",
     "source=securechat-gradle-cache,target=/home/vscode/.gradle,type=volume",
     "source=securechat-pub-cache,target=/home/vscode/.pub-cache,type=volume",
-    "source=securechat-claude-config,target=/home/vscode/.claude,type=volume"
+    "source=securechat-claude-config,target=/home/vscode/.claude,type=volume",
+    "source=securechat-nuget-cache,target=/home/vscode/.nuget,type=volume"
   ],
 
   "containerEnv": {
     // Keeps Claude Code's login and settings in the volume above, so they survive rebuilds.
-    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+    "DOTNET_NOLOGO": "1"
   },
 
-  "postCreateCommand": "cd mobile && flutter pub get && flutter doctor",
+  "postCreateCommand": "(cd mobile && flutter pub get && flutter doctor) && (cd server && dotnet restore SecureChat.slnx)",
 
   "customizations": {
     "vscode": {
@@ -39,9 +47,14 @@
         "Dart-Code.flutter",
         "anthropic.claude-code",
         "vscjava.vscode-gradle",
-        "redhat.vscode-yaml"
+        "redhat.vscode-yaml",
+        "ms-dotnettools.csdevkit",
+        "ms-dotnettools.csharp",
+        "ms-dotnettools.vscode-dotnet-runtime",
+        "ms-azuretools.vscode-containers"
       ],
       "settings": {
+        "dotnet.defaultSolution": "server/SecureChat.slnx",
         "dart.flutterSdkPath": "/opt/flutter",
         "dart.checkForSdkUpdates": false,
         "dart.debugExternalPackageLibraries": false,

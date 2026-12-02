@@ -26,12 +26,14 @@ RUN apt-get update \
 
 # SDK folders and the cache folders mounted as named volumes belong to the dev user,
 # so Gradle can download missing SDK parts and new volumes start with the right owner.
-RUN mkdir -p ${ANDROID_HOME} ${FLUTTER_ROOT} ${PUB_CACHE} /home/vscode/.gradle /home/vscode/.claude \
-    && chown -R vscode:vscode ${ANDROID_HOME} ${FLUTTER_ROOT} ${PUB_CACHE} /home/vscode/.gradle /home/vscode/.claude
+RUN mkdir -p ${ANDROID_HOME} ${FLUTTER_ROOT} ${PUB_CACHE} /home/vscode/.gradle /home/vscode/.claude /home/vscode/.nuget \
+    && chown -R vscode:vscode ${ANDROID_HOME} ${FLUTTER_ROOT} ${PUB_CACHE} /home/vscode/.gradle /home/vscode/.claude /home/vscode/.nuget
 
 USER vscode
 
 # Android SDK: command-line tools, then the packages Flutter's Gradle plugin asks for.
+# android-35 and CMake 3.22.1 are pulled in by plugins (sqflite, flutter_secure_storage, ...);
+# installing them here keeps them out of the container layer that a rebuild throws away.
 RUN curl -fsSL -o /tmp/cmdline-tools.zip \
         "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip" \
     && mkdir -p ${ANDROID_HOME}/cmdline-tools \
@@ -44,10 +46,19 @@ RUN curl -fsSL -o /tmp/cmdline-tools.zip \
         "platforms;${ANDROID_PLATFORM}" \
         "build-tools;${ANDROID_BUILD_TOOLS}" \
         "ndk;${ANDROID_NDK}" \
+        "platforms;android-35" \
+        "cmake;3.22.1" \
     && rm -rf /home/vscode/.android/cache
 
-# Flutter SDK pinned to a release tag; precache only the Android artifacts.
+# Flutter SDK pinned to a release tag, checked out on a local "stable" branch that tracks
+# origin/stable so Flutter reports the stable channel and `flutter upgrade` works.
+# Precache only the Android artifacts.
 RUN git clone --depth 1 --branch ${FLUTTER_VERSION} https://github.com/flutter/flutter.git ${FLUTTER_ROOT} \
+    && cd ${FLUTTER_ROOT} \
+    && git remote set-branches origin stable \
+    && git fetch --depth 1 origin stable \
+    && git checkout -q -B stable ${FLUTTER_VERSION} \
+    && git branch -q --set-upstream-to=origin/stable stable \
     && flutter config --no-analytics --no-cli-animations \
     && flutter config --no-enable-web --no-enable-linux-desktop --no-enable-macos-desktop --no-enable-windows-desktop --no-enable-ios \
     && dart --disable-analytics \
