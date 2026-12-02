@@ -2,46 +2,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// No CA certificate pasted in the server settings.
-class CaMissingException implements Exception {
-  const CaMissingException();
-}
-
+/// App-wide preferences. Server addresses are per server, in servers.dart.
 class AppSettings {
-  const AppSettings({
-    this.themeMode = ThemeMode.system,
-    this.localeCode,
-    // 10.0.2.2 is how the Android emulator reaches the host machine.
-    this.host = '10.0.2.2',
-    this.port = 9000,
-    this.caPem = '',
-  });
+  const AppSettings({this.themeMode = ThemeMode.system, this.localeCode});
 
   final ThemeMode themeMode;
 
   /// "tr", "en", or null to follow the system language.
   final String? localeCode;
-  final String host;
-  final int port;
-
-  /// Pasted CA certificate (the server's ca.crt). Required; the app bundles none.
-  final String caPem;
 
   Locale? get locale => localeCode == null ? null : Locale(localeCode!);
-
-  AppSettings copyWith({ThemeMode? themeMode, String? host, int? port, String? caPem}) => AppSettings(
-        themeMode: themeMode ?? this.themeMode,
-        localeCode: localeCode,
-        host: host ?? this.host,
-        port: port ?? this.port,
-        caPem: caPem ?? this.caPem,
-      );
-
-  /// The CA that signs the server and every user certificate, our only trust anchor.
-  Future<String> loadCaPem() async {
-    if (caPem.trim().isEmpty) throw const CaMissingException();
-    return caPem;
-  }
 }
 
 final prefsProvider = Provider<SharedPreferences>((ref) => throw UnimplementedError('Override in main()'));
@@ -54,9 +24,6 @@ class SettingsNotifier extends Notifier<AppSettings> {
     return AppSettings(
       themeMode: ThemeMode.values.asNameMap()[prefs.getString('theme_mode')] ?? defaults.themeMode,
       localeCode: prefs.getString('locale'),
-      host: prefs.getString('host') ?? defaults.host,
-      port: prefs.getInt('port') ?? defaults.port,
-      caPem: prefs.getString('ca_pem') ?? defaults.caPem,
     );
   }
 
@@ -64,26 +31,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
 
   void setThemeMode(ThemeMode mode) {
     _prefs.setString('theme_mode', mode.name);
-    state = state.copyWith(themeMode: mode);
+    state = AppSettings(themeMode: mode, localeCode: state.localeCode);
   }
 
   void setLocale(String? code) {
     code == null ? _prefs.remove('locale') : _prefs.setString('locale', code);
-    state = AppSettings(
-      themeMode: state.themeMode,
-      localeCode: code,
-      host: state.host,
-      port: state.port,
-      caPem: state.caPem,
-    );
-  }
-
-  void setServer({required String host, required int port, required String caPem}) {
-    _prefs
-      ..setString('host', host)
-      ..setInt('port', port)
-      ..setString('ca_pem', caPem);
-    state = state.copyWith(host: host, port: port, caPem: caPem);
+    state = AppSettings(themeMode: state.themeMode, localeCode: code);
   }
 }
 

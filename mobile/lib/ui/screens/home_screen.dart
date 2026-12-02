@@ -7,15 +7,17 @@ import '../../l10n/app_localizations.dart';
 import '../../services/chat_client.dart';
 import '../../core/protocol/packet.dart';
 import '../../state/providers.dart';
+import '../../state/servers.dart';
 import '../error_text.dart';
 import '../theme.dart';
 import '../widgets/avatar.dart';
+import '../widgets/server_rail.dart';
 import 'chat_screen.dart';
 import 'new_chat_screen.dart';
 import 'new_group_screen.dart';
 import 'settings_screen.dart';
 
-/// The chat list, as on WhatsApp's main screen.
+/// The chat list of the server on screen, as on WhatsApp's main screen.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
@@ -25,28 +27,15 @@ class HomeScreen extends ConsumerWidget {
     final chats = ref.watch(chatsProvider).value ?? const <Chat>[];
     final online = ref.watch(onlineProvider).value ?? const <String>{};
     final status = ref.watch(statusProvider).value ?? ConnectionStatus.online;
+    final server = ref.watch(serversProvider).active;
 
     ref.listen(eventsProvider, (_, next) {
       final event = next.value;
       if (event == null) return;
       switch (event.kind) {
         case ClientEventKind.loggedInElsewhere:
-          showDialog<void>(
-            context: context,
-            barrierDismissible: false,
-            builder: (_) => AlertDialog(
-              content: Text(l.loggedInElsewhere),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    Navigator.of(context).popUntil((r) => r.isFirst);
-                    ref.read(sessionProvider.notifier).logout();
-                  },
-                  child: Text(l.ok),
-                ),
-              ],
-            ),
-          );
+          // SessionsController signs this server out; its sign-in form then explains why.
+          break;
         case ClientEventKind.sendFailed:
           final message = event.detail == null ? l.errNetwork : errorText(l, ServerError(event.detail!, ''));
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -61,10 +50,11 @@ class HomeScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const RailToggleButton(),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(l.appName, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text(server?.label ?? l.appName, style: const TextStyle(fontWeight: FontWeight.w600)),
             if (statusText != null) Text(statusText, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal)),
           ],
         ),
@@ -78,7 +68,7 @@ class HomeScreen extends ConsumerWidget {
                 case 'settings':
                   nav.push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
                 case 'logout':
-                  ref.read(sessionProvider.notifier).logout();
+                  if (server != null) ref.read(sessionsProvider.notifier).logout(server.id);
               }
             },
             itemBuilder: (_) => [

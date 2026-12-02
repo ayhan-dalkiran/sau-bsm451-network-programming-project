@@ -8,8 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'l10n/app_localizations.dart';
 import 'state/providers.dart';
 import 'state/settings.dart';
-import 'ui/screens/home_screen.dart';
-import 'ui/screens/login_screen.dart';
+import 'ui/screens/app_shell.dart';
 import 'ui/theme.dart';
 
 Future<void> main() async {
@@ -26,14 +25,22 @@ Future<void> main() async {
 class SecureChatApp extends ConsumerWidget {
   const SecureChatApp({super.key});
 
+  static final _navigator = GlobalKey<NavigatorState>();
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
-    final signedIn = ref.watch(sessionProvider) != null;
     // Remembered credentials are tried once at start-up; the splash screen covers that short wait.
     final restoring = ref.watch(restoreProvider).isLoading;
 
+    // When the session on screen ends (logout, or signed in on another device), close any open chat or
+    // dialog so the sign-in form shows.
+    ref.listen(sessionProvider, (previous, next) {
+      if (previous != null && next == null) _navigator.currentState?.popUntil((r) => r.isFirst);
+    });
+
     return MaterialApp(
+      navigatorKey: _navigator,
       onGenerateTitle: (context) => AppLocalizations.of(context).appName,
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
@@ -47,11 +54,7 @@ class SecureChatApp extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      home: restoring
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : signedIn
-          ? const HomeScreen()
-          : const LoginScreen(),
+      home: restoring ? const Scaffold(body: Center(child: CircularProgressIndicator())) : const AppShell(),
     );
   }
 }

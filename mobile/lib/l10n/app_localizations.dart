@@ -185,19 +185,37 @@ abstract class AppLocalizations {
   /// No description provided for @caCertificateHelp.
   ///
   /// In en, this message translates to:
-  /// **'Choose the ca.crt of the server you connect to, or paste its contents. A text or Markdown file that contains the certificate works too.'**
+  /// **'Paste the contents of the server\'s ca.crt, or import a file above.'**
   String get caCertificateHelp;
 
-  /// No description provided for @caFromFile.
+  /// No description provided for @importFromFile.
   ///
   /// In en, this message translates to:
-  /// **'Choose a file'**
-  String get caFromFile;
+  /// **'Import from file'**
+  String get importFromFile;
+
+  /// No description provided for @importFromFileHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the server\'s securechat-server.json to fill in everything at once. A ca.crt fills in only the certificate.'**
+  String get importFromFileHelp;
+
+  /// No description provided for @configImported.
+  ///
+  /// In en, this message translates to:
+  /// **'Server details filled in from the file. Tap Save to keep them.'**
+  String get configImported;
+
+  /// No description provided for @errConfigFile.
+  ///
+  /// In en, this message translates to:
+  /// **'This server file could not be used. Get a new securechat-server.json from the server.'**
+  String get errConfigFile;
 
   /// No description provided for @errCaFile.
   ///
   /// In en, this message translates to:
-  /// **'No certificate was found. Choose the server\'s ca.crt or a file that contains it.'**
+  /// **'No certificate was found. Choose the server\'s securechat-server.json or ca.crt.'**
   String get errCaFile;
 
   /// No description provided for @rememberMe.
@@ -347,14 +365,8 @@ abstract class AppLocalizations {
   /// No description provided for @enterUsername.
   ///
   /// In en, this message translates to:
-  /// **'Enter a username'**
+  /// **'Search or enter a username'**
   String get enterUsername;
-
-  /// No description provided for @onlineNow.
-  ///
-  /// In en, this message translates to:
-  /// **'Online now'**
-  String get onlineNow;
 
   /// No description provided for @e2eNotice.
   ///
@@ -395,7 +407,7 @@ abstract class AppLocalizations {
   /// No description provided for @addMemberHint.
   ///
   /// In en, this message translates to:
-  /// **'Add a member by username'**
+  /// **'Search or add a member by username'**
   String get addMemberHint;
 
   /// No description provided for @groupNeedsMembers.
@@ -421,6 +433,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'OK'**
   String get ok;
+
+  /// No description provided for @servers.
+  ///
+  /// In en, this message translates to:
+  /// **'Servers'**
+  String get servers;
+
+  /// No description provided for @addServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Add server'**
+  String get addServer;
+
+  /// No description provided for @editServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit server'**
+  String get editServer;
+
+  /// No description provided for @serverName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name (optional)'**
+  String get serverName;
+
+  /// No description provided for @noServers.
+  ///
+  /// In en, this message translates to:
+  /// **'Add the server you want to chat on. You can add more later and switch between them with the menu button at the top left.'**
+  String get noServers;
+
+  /// No description provided for @removeServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove server'**
+  String get removeServer;
+
+  /// No description provided for @removeServerConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name}? You will be signed out of it.'**
+  String removeServerConfirm(String name);
+
+  /// No description provided for @remove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get remove;
+
+  /// No description provided for @cancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get cancel;
+
+  /// No description provided for @newDeviceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in on this device?'**
+  String get newDeviceTitle;
+
+  /// No description provided for @newDeviceBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This creates new keys for {username} on this device and signs you out on your other device. Chat history is not moved: it stays on the other device.'**
+  String newDeviceBody(String username);
+
+  /// No description provided for @useThisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in here'**
+  String get useThisDevice;
+
+  /// No description provided for @users.
+  ///
+  /// In en, this message translates to:
+  /// **'Users'**
+  String get users;
+
+  /// No description provided for @errDeviceReplaced.
+  ///
+  /// In en, this message translates to:
+  /// **'This account is now used on another device.'**
+  String get errDeviceReplaced;
 
   /// No description provided for @errAuthFailed.
   ///
@@ -467,7 +563,7 @@ abstract class AppLocalizations {
   /// No description provided for @errNoIdentity.
   ///
   /// In en, this message translates to:
-  /// **'This device has no key for this user. Sign in on the device where you registered.'**
+  /// **'This device has no key for this user.'**
   String get errNoIdentity;
 
   /// No description provided for @errCertificate.

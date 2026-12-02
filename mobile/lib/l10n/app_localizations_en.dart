@@ -54,14 +54,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get caCertificateHelp =>
-      'Choose the ca.crt of the server you connect to, or paste its contents. A text or Markdown file that contains the certificate works too.';
+      'Paste the contents of the server\'s ca.crt, or import a file above.';
 
   @override
-  String get caFromFile => 'Choose a file';
+  String get importFromFile => 'Import from file';
+
+  @override
+  String get importFromFileHelp =>
+      'Choose the server\'s securechat-server.json to fill in everything at once. A ca.crt fills in only the certificate.';
+
+  @override
+  String get configImported =>
+      'Server details filled in from the file. Tap Save to keep them.';
+
+  @override
+  String get errConfigFile =>
+      'This server file could not be used. Get a new securechat-server.json from the server.';
 
   @override
   String get errCaFile =>
-      'No certificate was found. Choose the server\'s ca.crt or a file that contains it.';
+      'No certificate was found. Choose the server\'s securechat-server.json or ca.crt.';
 
   @override
   String get rememberMe => 'Remember me for 30 days';
@@ -144,10 +156,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get startChat => 'Start chat';
 
   @override
-  String get enterUsername => 'Enter a username';
-
-  @override
-  String get onlineNow => 'Online now';
+  String get enterUsername => 'Search or enter a username';
 
   @override
   String get e2eNotice =>
@@ -170,7 +179,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get groupName => 'Group name';
 
   @override
-  String get addMemberHint => 'Add a member by username';
+  String get addMemberHint => 'Search or add a member by username';
 
   @override
   String get groupNeedsMembers => 'Add at least one member and a group name.';
@@ -184,6 +193,53 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get ok => 'OK';
+
+  @override
+  String get servers => 'Servers';
+
+  @override
+  String get addServer => 'Add server';
+
+  @override
+  String get editServer => 'Edit server';
+
+  @override
+  String get serverName => 'Name (optional)';
+
+  @override
+  String get noServers =>
+      'Add the server you want to chat on. You can add more later and switch between them with the menu button at the top left.';
+
+  @override
+  String get removeServer => 'Remove server';
+
+  @override
+  String removeServerConfirm(String name) {
+    return 'Remove $name? You will be signed out of it.';
+  }
+
+  @override
+  String get remove => 'Remove';
+
+  @override
+  String get cancel => 'Cancel';
+
+  @override
+  String get newDeviceTitle => 'Sign in on this device?';
+
+  @override
+  String newDeviceBody(String username) {
+    return 'This creates new keys for $username on this device and signs you out on your other device. Chat history is not moved: it stays on the other device.';
+  }
+
+  @override
+  String get useThisDevice => 'Sign in here';
+
+  @override
+  String get users => 'Users';
+
+  @override
+  String get errDeviceReplaced => 'This account is now used on another device.';
 
   @override
   String get errAuthFailed => 'Wrong username or password.';
@@ -209,8 +265,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Wrong password for the key stored on this device.';
 
   @override
-  String get errNoIdentity =>
-      'This device has no key for this user. Sign in on the device where you registered.';
+  String get errNoIdentity => 'This device has no key for this user.';
 
   @override
   String get errCertificate => 'A certificate could not be verified.';

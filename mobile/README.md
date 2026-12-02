@@ -6,7 +6,8 @@ Flutter Android client for the [SecureChat server](../server). It implements the
 - **End-to-end encryption:** AES-256-GCM per message, key wrapped with RSA-OAEP-SHA256 for every recipient and the sender, signed with RSA-PSS-SHA256. Byte-for-byte compatible with `SecureChat.Protocol`.
 - **Certificates:** the app creates the RSA-2048 key pair on the device, sends a CSR and checks every certificate it receives against the bundled CA root.
 - **Key storage:** the private key never leaves the device. It is encrypted with a key derived from the password (PBKDF2-HMAC-SHA256, 100 000 rounds, then AES-256-GCM) and kept in Android secure storage.
-- **History:** stored in a local SQLite database per user. The server has no history request, so a message read on one device is not shown on another.
+- **History:** stored in a local SQLite database per server and user. The server has no history request, so a message read on one device is not shown on another.
+- **Several servers:** a Discord-style rail lists your servers; the menu button left of the title shows and hides it. Each keeps its own sign-in, keys and history, and stays connected while you look at another one.
 - **Interface:** chat list, direct chats, groups, an "Everyone" broadcast channel, online dots, unread badges, sent ticks, Turkish and English, light, dark and system themes.
 
 ## Layout
@@ -56,18 +57,22 @@ Server__HostNames__2=10.0.2.2 dotnet run --project src/SecureChat.Server
 
 For a phone on the same Wi-Fi, use the computer's LAN IP instead of `10.0.2.2`, here and in the app's server settings.
 
-### 2. Give the app the CA certificate
+### 2. Give the app the server file
 
-The CA root is the app's only trust anchor, and the app ships without one. Get it from the server:
+The CA root is the app's only trust anchor, and the app ships without one. On every start the server writes `securechat-server.json`, which holds its name, the address and port clients use, and the CA certificate, so the app can add the whole server from one file:
 
 ```sh
 # Docker (from server/)
-docker compose cp chat:/app/data/ca.crt ./ca.crt
+docker compose cp chat:/app/data/securechat-server.json .
 # dotnet run
-cat server/data/ca.crt
+cat server/data/securechat-server.json
 ```
 
-In the app, open **Server** (the server icon on the sign-in screen), then either tap **Choose a file** and pick the `ca.crt`, or paste its contents into **CA certificate**. Any text or Markdown file that contains the certificate works too; only the certificate is taken from it. Until then, login and registration fail with "No CA certificate". Each server has its own CA, so when you switch servers, give the app that server's `ca.crt`. If the server's `data/` folder (or CA volume) is deleted, a new CA is created and the app needs the new `ca.crt`; old accounts stop working.
+Copy it to the phone. In the app, open the server rail with the menu button at the top left and tap **+** (or use the server icon on the sign-in screen to edit the current one), tap **Import from file**, pick the file, then **Save**.
+
+The address in the file is the server's `Server:PublicHost` (with Docker, `SERVER_HOST`). For `dotnet run` it defaults to the last non-loopback entry in `Server:HostNames`, so `10.0.2.2` in the command above. If it is not right for this phone, edit **Server address** after importing.
+
+Importing a plain `ca.crt` (or any text or Markdown file that contains the certificate) fills in only the certificate, and you can also paste it into **CA certificate**. Until a certificate is set, login and registration fail with "No CA certificate". Each server has its own CA. If the server's `data/` folder (or CA volume) is deleted, a new CA is created and the app needs the new file; old accounts stop working.
 
 ### 3. Run the app
 
@@ -77,17 +82,17 @@ flutter pub get
 flutter run            # or: flutter build apk --debug
 ```
 
-The default server address is `10.0.2.2:9000`. Change it with the server icon on the sign-in screen.
+A new server's address starts as `10.0.2.2:9000`. Long-press a server in the server rail (menu button at the top left), or use the server icon on its sign-in screen, to edit or remove it.
 
 ## Using it
 
 1. **Create account** on the sign-in screen. Key generation takes a few seconds.
-2. Start a chat with the button at the bottom right: type a username or tap someone who is online.
+2. Start a chat with the button at the bottom right: pick anyone from the user list (online users first) or type to search.
 3. **New group** is in the top-right menu and on the new chat screen. Groups others add you to appear after sign-in or with their first message.
 4. **Everyone** sends one message to all users who are online at that moment.
 5. A message the server did not accept shows a red mark. Tap it to send again.
 
-An account can be signed in on one device only: the key exists only where it was registered. Signing in on a second connection closes the first one.
+An account is signed in on one device at a time. Signing in on a device without the account's key asks to move the account there: the app creates a new key, the server replaces the account's certificate, and the old device is signed out (it can move the account back the same way). Chat history stays on the old device, and messages that were still waiting for it arrive on the new one as unreadable.
 
 ## Tests
 
@@ -95,15 +100,15 @@ An account can be signed in on one device only: the key exists only where it was
 flutter test                         # unit tests: framing, crypto, key store
 ```
 
-The integration tests talk to a live server and are skipped unless `SECURECHAT_CA` is set:
+The integration tests talk to a live server and are skipped unless `SECURECHAT_CONFIG` (the server's `securechat-server.json`) or `SECURECHAT_CA` (its `ca.crt`, with `SECURECHAT_HOST` and `SECURECHAT_PORT`) is set:
 
 ```sh
 # PowerShell
-$env:SECURECHAT_CA = "..\server\data\ca.crt"
+$env:SECURECHAT_CONFIG = "..\server\data\securechat-server.json"
 flutter test test/integration
 ```
 
-They register two users and check login, direct, group and broadcast messages, offline delivery and a wrong password against the real server.
+They register two users and check login, direct, group and broadcast messages, offline delivery, a wrong password, the user list and moving an account to a new device against the real server.
 
 To demo receiving messages, a second user can write to an account that is signed in on the emulator:
 

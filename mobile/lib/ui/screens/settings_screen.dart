@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../state/providers.dart';
+import '../../state/servers.dart';
 import '../../state/settings.dart';
 import '../widgets/avatar.dart';
 import 'server_settings_screen.dart';
@@ -16,6 +17,7 @@ class SettingsScreen extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     final username = ref.watch(sessionProvider)?.username ?? '';
+    final server = ref.watch(serversProvider).active;
 
     return Scaffold(
       appBar: AppBar(title: Text(l.settings)),
@@ -59,20 +61,20 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           const Divider(),
-          ListTile(
-            leading: const Icon(Icons.dns_outlined),
-            title: Text(l.serverSettings),
-            subtitle: Text('${settings.host}:${settings.port}'),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ServerSettingsScreen())),
-          ),
-          ListTile(
-            leading: const Icon(Icons.logout, color: Colors.redAccent),
-            title: Text(l.logout, style: const TextStyle(color: Colors.redAccent)),
-            onTap: () {
-              Navigator.of(context).popUntil((r) => r.isFirst);
-              ref.read(sessionProvider.notifier).logout();
-            },
-          ),
+          if (server != null) ...[
+            ListTile(
+              leading: const Icon(Icons.dns_outlined),
+              title: Text(server.label),
+              subtitle: Text('${server.host}:${server.port}'),
+              onTap: () => Navigator.of(context)
+                  .push(MaterialPageRoute<void>(builder: (_) => ServerSettingsScreen(server: server))),
+            ),
+            ListTile(
+              leading: const Icon(Icons.logout, color: Colors.redAccent),
+              title: Text(l.logout, style: const TextStyle(color: Colors.redAccent)),
+              onTap: () => ref.read(sessionsProvider.notifier).logout(server.id),
+            ),
+          ],
         ],
       ),
     );

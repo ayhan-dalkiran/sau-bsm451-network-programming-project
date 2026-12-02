@@ -55,7 +55,7 @@ class StoredMessage {
   final MessageStatus status;
 }
 
-/// Per-user SQLite history. The server never returns delivered messages again, so this is the only copy.
+/// Per-server, per-user SQLite history. The server never returns delivered messages again, so this is the only copy.
 class LocalDb {
   LocalDb._(this._db);
 
@@ -65,10 +65,11 @@ class LocalDb {
   /// Fires after every write; listeners re-query.
   Stream<void> get changes => _changes.stream;
 
-  static Future<LocalDb> open(String username, {String? directory}) async {
+  /// [scope] is the server's id; the empty scope keeps the file name used before there were several servers.
+  static Future<LocalDb> open(String username, {String scope = '', String? directory}) async {
     final dir = directory ?? await getDatabasesPath();
     final db = await openDatabase(
-      p.join(dir, 'securechat_$username.db'),
+      p.join(dir, scope.isEmpty ? 'securechat_$username.db' : 'securechat_${scope}_$username.db'),
       version: 1,
       onCreate: (db, _) async {
         await db.execute('''
@@ -181,6 +182,10 @@ class LocalDb {
             ))
         .toList();
   }
+
+  /// Unread messages over all chats, for the badge on the server's icon.
+  Future<int> unreadTotal() async =>
+      Sqflite.firstIntValue(await _db.rawQuery('SELECT COALESCE(SUM(unread), 0) FROM chats')) ?? 0;
 
   Future<void> markRead(String chatId) async {
     // Only notify when something changed: an open chat calls this on every change it sees.

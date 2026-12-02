@@ -54,14 +54,26 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get caCertificateHelp =>
-      'Bağlandığın sunucunun ca.crt dosyasını seç ya da içeriğini yapıştır. Sertifikayı içeren bir metin ya da Markdown dosyası da olur.';
+      'Sunucunun ca.crt içeriğini yapıştır ya da yukarıdan bir dosya içe aktar.';
 
   @override
-  String get caFromFile => 'Dosya seç';
+  String get importFromFile => 'Dosyadan içe aktar';
+
+  @override
+  String get importFromFileHelp =>
+      'Her şeyi tek seferde doldurmak için sunucunun securechat-server.json dosyasını seç. ca.crt seçersen yalnızca sertifika doldurulur.';
+
+  @override
+  String get configImported =>
+      'Sunucu bilgileri dosyadan dolduruldu. Saklamak için Kaydet\'e dokun.';
+
+  @override
+  String get errConfigFile =>
+      'Bu sunucu dosyası kullanılamadı. Sunucudan yeni bir securechat-server.json al.';
 
   @override
   String get errCaFile =>
-      'Sertifika bulunamadı. Sunucunun ca.crt dosyasını ya da onu içeren bir dosyayı seç.';
+      'Sertifika bulunamadı. Sunucunun securechat-server.json ya da ca.crt dosyasını seç.';
 
   @override
   String get rememberMe => 'Beni 30 gün hatırla';
@@ -138,10 +150,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get startChat => 'Sohbet başlat';
 
   @override
-  String get enterUsername => 'Bir kullanıcı adı gir';
-
-  @override
-  String get onlineNow => 'Şu an çevrimiçi';
+  String get enterUsername => 'Ara ya da kullanıcı adı gir';
 
   @override
   String get e2eNotice =>
@@ -163,7 +172,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get groupName => 'Grup adı';
 
   @override
-  String get addMemberHint => 'Kullanıcı adıyla üye ekle';
+  String get addMemberHint => 'Ara ya da kullanıcı adıyla üye ekle';
 
   @override
   String get groupNeedsMembers => 'En az bir üye ve bir grup adı ekle.';
@@ -177,6 +186,54 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get ok => 'Tamam';
+
+  @override
+  String get servers => 'Sunucular';
+
+  @override
+  String get addServer => 'Sunucu ekle';
+
+  @override
+  String get editServer => 'Sunucuyu düzenle';
+
+  @override
+  String get serverName => 'Ad (isteğe bağlı)';
+
+  @override
+  String get noServers =>
+      'Sohbet edeceğin sunucuyu ekle. Daha sonra başka sunucular ekleyip sol üstteki menü düğmesiyle aralarında geçiş yapabilirsin.';
+
+  @override
+  String get removeServer => 'Sunucuyu kaldır';
+
+  @override
+  String removeServerConfirm(String name) {
+    return '$name kaldırılsın mı? Bu sunucudaki oturumun kapatılır.';
+  }
+
+  @override
+  String get remove => 'Kaldır';
+
+  @override
+  String get cancel => 'İptal';
+
+  @override
+  String get newDeviceTitle => 'Bu cihazda giriş yapılsın mı?';
+
+  @override
+  String newDeviceBody(String username) {
+    return 'Bu işlem $username için bu cihazda yeni anahtarlar oluşturur ve diğer cihazındaki oturumu kapatır. Sohbet geçmişi taşınmaz, diğer cihazda kalır.';
+  }
+
+  @override
+  String get useThisDevice => 'Burada giriş yap';
+
+  @override
+  String get users => 'Kullanıcılar';
+
+  @override
+  String get errDeviceReplaced =>
+      'Bu hesap artık başka bir cihazda kullanılıyor.';
 
   @override
   String get errAuthFailed => 'Kullanıcı adı veya parola hatalı.';
@@ -202,8 +259,7 @@ class AppLocalizationsTr extends AppLocalizations {
       'Bu cihazda saklanan anahtar için parola hatalı.';
 
   @override
-  String get errNoIdentity =>
-      'Bu cihazda bu kullanıcının anahtarı yok. Kayıt olduğun cihazdan giriş yap.';
+  String get errNoIdentity => 'Bu cihazda bu kullanıcının anahtarı yok.';
 
   @override
   String get errCertificate => 'Bir sertifika doğrulanamadı.';

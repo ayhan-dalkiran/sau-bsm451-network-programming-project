@@ -8,7 +8,8 @@ import '../widgets/avatar.dart';
 import 'chat_screen.dart';
 import 'new_group_screen.dart';
 
-/// Start a chat by username (checked with the server) or pick someone who is online.
+/// Start a chat by picking someone from every registered user (online ones first), or by typing a username,
+/// which the server checks. Typing also filters the list.
 class NewChatScreen extends ConsumerStatefulWidget {
   const NewChatScreen({super.key});
 
@@ -19,6 +20,12 @@ class NewChatScreen extends ConsumerStatefulWidget {
 class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   final _username = TextEditingController();
   var _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _username.addListener(() => setState(() {}));
+  }
 
   @override
   void dispose() {
@@ -47,7 +54,10 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final me = ref.watch(sessionProvider)?.username;
-    final online = (ref.watch(onlineProvider).value ?? const <String>{}).where((u) => u != me).toList()..sort();
+    final online = ref.watch(onlineProvider).value ?? const <String>{};
+    final users = ref.watch(usersProvider);
+    final query = _username.text.trim().toLowerCase();
+    final shown = sortUsers((users.value ?? const []).where((u) => u != me && u.contains(query)), online);
 
     return Scaffold(
       appBar: AppBar(title: Text(l.newChat)),
@@ -82,15 +92,27 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
               ),
             ),
           ),
-          if (online.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text(l.onlineNow, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w500)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text(l.users, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w500)),
+          ),
+          if (users.isLoading) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+          for (final user in shown)
+            ListTile(
+              leading: Avatar(name: user, online: online.contains(user)),
+              title: Text(user),
+              subtitle: online.contains(user) ? Text(l.online) : null,
+              onTap: () => _open(user),
             ),
-          for (final user in online)
-            ListTile(leading: Avatar(name: user, online: true), title: Text(user), onTap: () => _open(user)),
         ],
       ),
     );
   }
 }
+
+/// Online users first, then everyone else, each alphabetically.
+List<String> sortUsers(Iterable<String> users, Set<String> online) => users.toList()
+  ..sort((a, b) {
+    final byOnline = (online.contains(b) ? 1 : 0) - (online.contains(a) ? 1 : 0);
+    return byOnline != 0 ? byOnline : a.compareTo(b);
+  });

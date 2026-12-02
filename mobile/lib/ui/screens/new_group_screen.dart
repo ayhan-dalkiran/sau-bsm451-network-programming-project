@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/app_localizations.dart';
 import '../../state/providers.dart';
 import '../error_text.dart';
+import '../widgets/avatar.dart';
 import 'chat_screen.dart';
+import 'new_chat_screen.dart' show sortUsers;
 
-/// Name a group and add members by username. The creator is added by the server.
+/// Name a group and tick its members in the list of every registered user, or add one by username.
+/// The creator is added by the server.
 class NewGroupScreen extends ConsumerStatefulWidget {
   const NewGroupScreen({super.key});
 
@@ -22,6 +25,12 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
   var _checking = false;
 
   @override
+  void initState() {
+    super.initState();
+    _member.addListener(() => setState(() {}));
+  }
+
+  @override
   void dispose() {
     _name.dispose();
     _member.dispose();
@@ -29,7 +38,7 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
   }
 
   /// Adds a member once the server confirms the user exists, so a typo cannot end up in the group.
-  /// People picked from the online list are known to exist and skip the check.
+  /// People picked from the user list are known to exist and skip the check.
   Future<void> _add(String username, {bool known = false}) async {
     final user = username.trim();
     final client = ref.read(sessionProvider);
@@ -78,10 +87,10 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final me = ref.watch(sessionProvider)?.username;
-    final suggestions = (ref.watch(onlineProvider).value ?? const <String>{})
-        .where((u) => u != me && !_members.contains(u))
-        .toList()
-      ..sort();
+    final online = ref.watch(onlineProvider).value ?? const <String>{};
+    final users = ref.watch(usersProvider);
+    final query = _member.text.trim().toLowerCase();
+    final shown = sortUsers((users.value ?? const []).where((u) => u != me && u.contains(query)), online);
 
     return Scaffold(
       appBar: AppBar(title: Text(l.newGroup)),
@@ -106,14 +115,6 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
                   : IconButton(icon: const Icon(Icons.add), onPressed: () => _add(_member.text)),
             ),
           ),
-          if (suggestions.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(l.onlineNow, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
-            Wrap(
-              spacing: 8,
-              children: [for (final u in suggestions) ActionChip(label: Text(u), onPressed: () => _add(u, known: true))],
-            ),
-          ],
           const SizedBox(height: 16),
           Text('${l.members} (${_members.length})', style: Theme.of(context).textTheme.titleSmall),
           Wrap(
@@ -123,6 +124,19 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
                 InputChip(label: Text(u), onDeleted: () => setState(() => _members.remove(u))),
             ],
           ),
+          const SizedBox(height: 16),
+          Text(l.users, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+          if (users.isLoading) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+          for (final u in shown)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: Avatar(name: u, online: online.contains(u)),
+              title: Text(u),
+              value: _members.contains(u),
+              onChanged: (checked) => checked == true
+                  ? _add(u, known: true)
+                  : setState(() => _members.remove(u)),
+            ),
         ],
       ),
       floatingActionButton: FloatingActionButton(

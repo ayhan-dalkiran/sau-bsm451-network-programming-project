@@ -4,6 +4,7 @@ import 'dart:typed_data';
 enum PacketType {
   // Client -> server requests
   register('REGISTER'),
+  enrollDevice('ENROLL_DEVICE'),
   login('LOGIN'),
   logout('LOGOUT'),
   getCert('GET_CERT'),
@@ -11,6 +12,7 @@ enum PacketType {
   getGroups('GET_GROUPS'),
   getGroupMembers('GET_GROUP_MEMBERS'),
   getOnlineUsers('GET_ONLINE_USERS'),
+  getUsers('GET_USERS'),
   sendDirect('SEND_DIRECT'),
   sendGroup('SEND_GROUP'),
   sendBroadcast('SEND_BROADCAST'),
@@ -18,12 +20,14 @@ enum PacketType {
 
   // Server -> client responses (echo the request's requestId)
   registered('REGISTERED'),
+  deviceEnrolled('DEVICE_ENROLLED'),
   loginOk('LOGIN_OK'),
   cert('CERT'),
   groupCreated('GROUP_CREATED'),
   groups('GROUPS'),
   members('MEMBERS'),
   onlineUsers('ONLINE_USERS'),
+  users('USERS'),
   sent('SENT'),
   error('ERROR'),
 

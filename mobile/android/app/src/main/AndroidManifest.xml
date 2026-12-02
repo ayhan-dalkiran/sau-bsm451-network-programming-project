@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds get this automatically; release builds need it to reach the server. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="securechat_mobile"
+        android:label="SecureChat"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

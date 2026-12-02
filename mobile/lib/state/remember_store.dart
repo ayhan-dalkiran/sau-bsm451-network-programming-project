@@ -5,13 +5,17 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// "Remember me": keeps the credentials in Android's secure storage for 30 days from the sign-in,
 /// so the app can sign in again by itself. The password has to be kept because it unlocks the private
 /// key and the server asks for it at every login.
+///
+/// Kept per server [scope] (the server's id); the empty scope is the entry from before there were several servers.
 class RememberStore {
-  RememberStore([FlutterSecureStorage? storage]) : _storage = storage ?? const FlutterSecureStorage();
+  RememberStore({this.scope = '', FlutterSecureStorage? storage}) : _storage = storage ?? const FlutterSecureStorage();
 
   static const lifetime = Duration(days: 30);
-  static const _key = 'remember';
 
+  final String scope;
   final FlutterSecureStorage _storage;
+
+  String get _key => scope.isEmpty ? 'remember' : 'remember/$scope';
 
   Future<void> save(String username, String password, {DateTime? now}) => _storage.write(
         key: _key,

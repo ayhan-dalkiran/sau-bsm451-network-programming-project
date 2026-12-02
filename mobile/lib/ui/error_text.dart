@@ -7,7 +7,7 @@ import '../core/protocol/packet.dart';
 import '../core/protocol/payloads.dart';
 import '../l10n/app_localizations.dart';
 import '../services/chat_client.dart';
-import '../state/settings.dart';
+import '../state/servers.dart';
 
 /// Turns whatever the client threw into a sentence for the user.
 String errorText(AppLocalizations l, Object error) => switch (error) {
@@ -18,6 +18,7 @@ String errorText(AppLocalizations l, Object error) => switch (error) {
           ErrorCodes.badRequest => l.errBadRequest,
           ErrorCodes.invalidCsr => l.errInvalidCsr,
           ErrorCodes.notAMember => l.errNotMember,
+          ErrorCodes.deviceReplaced => l.errDeviceReplaced,
           _ => l.errGeneric,
         },
       WrongPasswordException() => l.errWrongPassword,

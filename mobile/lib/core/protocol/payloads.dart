@@ -117,5 +117,6 @@ abstract final class ErrorCodes {
   static const badSignature = 'BAD_SIGNATURE';
   static const duplicateId = 'DUPLICATE_ID';
   static const loggedInElsewhere = 'LOGGED_IN_ELSEWHERE';
+  static const deviceReplaced = 'DEVICE_REPLACED';
   static const internal = 'INTERNAL_ERROR';
 }

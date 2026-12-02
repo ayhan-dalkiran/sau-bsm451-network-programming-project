@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../data/local_db.dart';
 import '../../l10n/app_localizations.dart';
+import '../../services/chat_client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/avatar.dart';
@@ -253,8 +254,14 @@ class _InputBar extends StatelessWidget {
                   controller: controller,
                   minLines: 1,
                   maxLines: 5,
+                  maxLength: ChatClient.maxMessageLength,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: InputDecoration(hintText: hint, border: InputBorder.none, filled: false),
+                  // Show the counter only when the user is close to the limit.
+                  buildCounter: (context, {required currentLength, required isFocused, maxLength}) =>
+                      currentLength < ChatClient.maxMessageLength - 50
+                          ? null
+                          : Text('$currentLength/$maxLength', style: Theme.of(context).textTheme.labelSmall),
                 ),
               ),
             ),

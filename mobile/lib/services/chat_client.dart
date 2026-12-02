@@ -25,29 +25,38 @@ class ClientEvent {
 }
 
 /// This device holds no key for the username, for example because it was registered on another device.
+/// [ChatClient.enrollDevice] moves the account to this device.
 class NoIdentityException implements Exception {
   const NoIdentityException();
 }
 
 /// The client side of the protocol (UML class ChatClient): register, log in, send and receive
 /// end-to-end encrypted messages, and keep the local history in [LocalDb].
+///
+/// [scope] keeps this server's keys and history apart from other servers' (see [KeyStore]).
 class ChatClient {
-  ChatClient({required this.host, required this.port, required this.caPem, KeyStore? keyStore})
-      : _keyStore = keyStore ?? KeyStore(),
+  ChatClient({required this.host, required this.port, required this.caPem, this.scope = '', KeyStore? keyStore})
+      : _keyStore = keyStore ?? KeyStore(scope: scope),
         _verifier = CertVerifier(caPem);
 
   final String host;
   final int port;
   final String caPem;
+  final String scope;
   final KeyStore _keyStore;
   final CertVerifier _verifier;
+
+  /// Longest text message a user may send, in user-visible characters.
+  static const maxMessageLength = 512;
 
   static const _uuid = Uuid();
 
   final _statusController = StreamController<ConnectionStatus>.broadcast();
   final _onlineController = StreamController<Set<String>>.broadcast();
   final _eventController = StreamController<ClientEvent>.broadcast();
-  final _certs = <String, ParsedCertificate>{};
+
+  /// Verified certificates by username, with the PEM they came from.
+  final _certs = <String, ({String pem, ParsedCertificate cert})>{};
 
   ChatConnection? _conn;
   StreamSubscription<Packet>? _pushSub;
@@ -70,12 +79,20 @@ class ChatClient {
   LocalDb get db => _db!;
 
   /// docs/uml/01-registration.puml: key pair on the device, CSR, certificate from the CA.
-  Future<void> register(String username, String password) async {
+  Future<void> register(String username, String password) => _issueIdentity(PacketType.register, username, password);
+
+  /// Moves an existing account to this device: a new key pair whose certificate replaces the old one.
+  /// The other device is signed out and cannot log in again. Its history stays there, and messages
+  /// still waiting for it were encrypted for the old key, so they arrive here as unreadable.
+  Future<void> enrollDevice(String username, String password) =>
+      _issueIdentity(PacketType.enrollDevice, username, password);
+
+  Future<void> _issueIdentity(PacketType type, String username, String password) async {
     final keys = await generateRsaKeyPair();
     final conn = ChatConnection(host: host, port: port, caPem: caPem);
     await conn.connect();
     try {
-      final reply = await conn.request(PacketType.register, {
+      final reply = await conn.request(type, {
         'username': username,
         'password': password,
         'csrPem': createCsr(username, keys),
@@ -97,8 +114,8 @@ class ChatClient {
     _privateKey = identity.privateKey;
     _password = password;
     _stopping = false;
-    _db = await LocalDb.open(username);
-    _certs[username] = _verifier.verify(identity.certificatePem, username);
+    _db = await LocalDb.open(username, scope: scope);
+    _trust(username, identity.certificatePem);
     await _db!.upsertChat(Chat.broadcastId, ChatKind.broadcast, '*');
 
     try {
@@ -171,6 +188,13 @@ class ChatClient {
           _setStatus(ConnectionStatus.offline);
           return;
         }
+        if (e.code == ErrorCodes.deviceReplaced) {
+          // The account moved to another device while this one was offline.
+          _stopping = true;
+          _setStatus(ConnectionStatus.offline);
+          _eventController.add(const ClientEvent(ClientEventKind.loggedInElsewhere));
+          return;
+        }
       } catch (_) {
         // Network still down; try again.
       }
@@ -189,6 +213,8 @@ class ChatClient {
     switch (packet.type) {
       case PacketType.presence:
         final user = packet.payload['username'] as String;
+        // The user may have moved to a new device and key; fetch their certificate again when needed.
+        if (user != username) _certs.remove(user);
         _online = packet.payload['online'] == true
             ? {..._online, user}
             : _online.where((u) => u != user).toSet();
@@ -273,15 +299,31 @@ class ChatClient {
 
   Future<ParsedCertificate> _certFor(String user) async {
     final cached = _certs[user];
-    if (cached != null) return cached;
+    if (cached != null) return cached.cert;
     final reply = await _conn!.request(PacketType.getCert, {'username': user});
-    return _certs[user] = _verifier.verify(reply.payload['certificatePem'] as String, user);
+    return _trust(user, reply.payload['certificatePem'] as String);
+  }
+
+  /// Verifies [pem] for [user] and caches it. A certificate that differs from the cached one (the user
+  /// moved to another device) replaces it.
+  ParsedCertificate _trust(String user, String pem) {
+    final cached = _certs[user];
+    if (cached != null && cached.pem == pem) return cached.cert;
+    final cert = _verifier.verify(pem, user);
+    _certs[user] = (pem: pem, cert: cert);
+    return cert;
   }
 
   /// Verifies certificates the server sent with a member or online list.
   Map<String, RSAPublicKey> _publicKeys(List<UserCertificate> users) => {
-        for (final u in users) u.username: (_certs[u.username] ??= _verifier.verify(u.certificatePem, u.username)).publicKey,
+        for (final u in users) u.username: _trust(u.username, u.certificatePem).publicKey,
       };
+
+  /// Every registered username on the server, online or not, the caller included.
+  Future<List<String>> listUsers() async {
+    final reply = await _conn!.request(PacketType.getUsers);
+    return (reply.payload['users'] as List).cast<String>();
+  }
 
   Future<void> refreshGroups() async {
     final reply = await _conn!.request(PacketType.getGroups);
@@ -345,7 +387,7 @@ class ChatClient {
 
   Future<void> _transmit(StoredMessage m) async {
     final chat = (await _db!.chat(m.chatId))!;
-    final mine = _certs[username]!.publicKey;
+    final mine = _certs[username]!.cert.publicKey;
 
     switch (chat.kind) {
       case ChatKind.direct:
