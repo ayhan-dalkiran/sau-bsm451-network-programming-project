@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using SecureChat.Server.Security;
 
 namespace SecureChat.Server.Networking;
 
@@ -12,6 +13,7 @@ namespace SecureChat.Server.Networking;
 public sealed class ChatServer(
     IServiceProvider services,
     IOptions<ServerOptions> options,
+    CertificateAuthority ca,
     ILogger<ChatServer> logger) : BackgroundService
 {
     private readonly ConcurrentDictionary<ClientSession, Task> _sessions = new();
@@ -27,6 +29,10 @@ public sealed class ChatServer(
         _listener = new TcpListener(IPAddress.Parse(opts.BindAddress), opts.Port);
         _listener.Start();
         logger.LogInformation("Listening on {EndPoint}", LocalEndPoint);
+
+        var config = ClientConfigFile.Create(opts, ca.RootCertificatePem, LocalEndPoint.Port);
+        string configPath = config.Write(opts.DataDirectory);
+        logger.LogInformation("Wrote {Path} for clients connecting to {Host}:{Port}", configPath, config.Host, config.Port);
         return base.StartAsync(cancellationToken);
     }
 

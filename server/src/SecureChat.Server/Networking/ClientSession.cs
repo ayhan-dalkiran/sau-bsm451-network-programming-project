@@ -184,6 +184,11 @@ public sealed class ClientSession(
                     await SendAsync(Packet.Create(PacketType.Registered, new RegisteredResponse(certPem), id));
                     return true;
 
+                case PacketType.EnrollDevice:
+                    RequireAnonymous();
+                    await EnrollDeviceAsync(packet.Read<EnrollDeviceRequest>(), id, ct);
+                    return true;
+
                 case PacketType.Login:
                     RequireAnonymous();
                     await LoginAsync(packet.Read<LoginRequest>(), id, ct);
@@ -223,6 +228,10 @@ public sealed class ClientSession(
                     await SendAsync(Packet.Create(PacketType.OnlineUsers, await directory.GetOnlineUsersAsync(ct), id));
                     break;
 
+                case PacketType.GetUsers:
+                    await SendAsync(Packet.Create(PacketType.Users, await directory.GetUsersAsync(ct), id));
+                    break;
+
                 case PacketType.SendDirect:
                     await SendMessageAsync(MessageType.Direct, packet, ct);
                     break;
@@ -246,8 +255,9 @@ public sealed class ClientSession(
         catch (ChatException ex)
         {
             await SendErrorAsync(id, ex.Code, ex.Message);
-            // A failed login closes the connection, as in docs/uml/02-login.puml.
-            return !(packet.Type == PacketType.Login && ex.Code == ErrorCodes.AuthFailed);
+            // A failed login or enrollment closes the connection, as in docs/uml/02-login.puml.
+            return !(packet.Type is PacketType.Login or PacketType.EnrollDevice
+                && ex.Code is ErrorCodes.AuthFailed or ErrorCodes.DeviceReplaced);
         }
         catch (JsonException)
         {
@@ -259,6 +269,23 @@ public sealed class ClientSession(
             await SendErrorAsync(id, ErrorCodes.Internal, "Internal server error.");
         }
         return true;
+    }
+
+    /// <summary>
+    /// Issues a certificate for the new device's key, then signs out the old device if it is online.
+    /// The connection stays anonymous: the client reconnects with the new certificate and logs in.
+    /// </summary>
+    private async Task EnrollDeviceAsync(EnrollDeviceRequest request, string? requestId, CancellationToken ct)
+    {
+        string certPem = await auth.EnrollDeviceAsync(request, ct);
+        logger.LogInformation("{Remote} enrolled a new device for {User}", _remote, request.Username);
+        await SendAsync(Packet.Create(PacketType.DeviceEnrolled, new RegisteredResponse(certPem), requestId));
+
+        if (registry.Get(request.Username) is { } previous)
+        {
+            await previous.SendErrorAsync(null, ErrorCodes.LoggedInElsewhere, "You signed in on another device.");
+            previous.Close();
+        }
     }
 
     private async Task LoginAsync(LoginRequest request, string? requestId, CancellationToken ct)

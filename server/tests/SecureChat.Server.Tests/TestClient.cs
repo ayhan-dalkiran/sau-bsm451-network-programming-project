@@ -60,6 +60,24 @@ public sealed class TestClient : IAsyncDisposable
         return client;
     }
 
+    /// <summary>
+    /// A second device for an existing user: a fresh key, enrolled with ENROLL_DEVICE over a connection
+    /// without a client certificate, then disconnected.
+    /// </summary>
+    public static async Task<TestClient> EnrollDeviceAsync(ServerFixture server, string username, string password = "correct-horse")
+    {
+        var client = new TestClient(server, username, password);
+        await client.ConnectAsync(certificate: null);
+
+        var reply = await client.RequestAsync(PacketType.EnrollDevice, new EnrollDeviceRequest(username, password, client.CreateCsr(username)));
+        AssertType(PacketType.DeviceEnrolled, reply);
+
+        using var issued = X509Certificate2.CreateFromPem(reply.Read<RegisteredResponse>().CertificatePem);
+        client.Certificate = issued.CopyWithPrivateKey(client.Key);
+        await client.DisconnectAsync();
+        return client;
+    }
+
     public string CreateCsr(string commonName) =>
         new CertificateRequest($"CN={commonName}", Key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
             .CreateSigningRequestPem();

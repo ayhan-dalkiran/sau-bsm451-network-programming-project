@@ -30,7 +30,7 @@ cd server
 docker compose up -d --build
 docker compose ps                                      # chat should be "healthy"
 docker compose logs -f chat
-docker compose cp chat:/app/data/ca.crt ./ca.crt       # give this to the clients
+docker compose cp chat:/app/data/securechat-server.json .   # give this to the clients (address, port and CA)
 docker compose exec db psql -U securechat              # SQL shell
 docker compose down                                    # stop (data is kept)
 docker compose down -v                                 # stop and delete the database and CA
@@ -55,7 +55,7 @@ Then use `-p` and `--env-file` on every command for that server:
 docker compose up -d --build                                       # first server: project "server", .env
 docker compose -p chat-b --env-file chat-b.env up -d --no-build    # second server, same image
 docker compose -p chat-b --env-file chat-b.env logs -f chat
-docker compose -p chat-b --env-file chat-b.env cp chat:/app/data/ca.crt ./chat-b-ca.crt
+docker compose -p chat-b --env-file chat-b.env cp chat:/app/data/securechat-server.json ./chat-b.json
 docker compose -p chat-b --env-file chat-b.env down                # stops only chat-b
 ```
 
@@ -72,6 +72,8 @@ The target machine needs Docker with the Compose plugin. Open each chat server's
    ```sh
    POSTGRES_PASSWORD=<a long random password>
    SERVER_HOST=<public IP or DNS name clients connect to>
+   # Optional: the name the app shows for this server
+   # SERVER_NAME=Lab
    # Optional: change the host port
    # CHAT_PORT=9000
    ```
@@ -84,7 +86,7 @@ The target machine needs Docker with the Compose plugin. Open each chat server's
    - **Build elsewhere, copy only the image:** on your machine, `docker compose build` and `docker save securechat-server:latest | ssh <host> docker load`. On the server you need only `compose.yaml` and the env files. Start with `docker compose up -d --no-build`.
    - **Registry:** tag and push the image, set `SECURECHAT_IMAGE=<registry>/securechat-server:<tag>` in each env file, then `docker compose pull` and `docker compose up -d --no-build`.
 
-3. Give the clients the CA: `docker compose cp chat:/app/data/ca.crt ./ca.crt`, and the same with `-p` and `--env-file` for each extra server.
+3. Give the clients the config file: `docker compose cp chat:/app/data/securechat-server.json .`, and the same with `-p` and `--env-file` for each extra server. It holds `SERVER_HOST`, `CHAT_PORT`, `SERVER_NAME` and the CA certificate, so the app fills in the whole server from it.
 
 The containers restart automatically after a crash or reboot (`restart: unless-stopped`), and logs are capped at 3 × 10 MB per container. To update, rebuild or pull the image and run `docker compose up -d` again for each project. The CAs and databases live in volumes and survive this.
 
@@ -105,7 +107,7 @@ Start only the database in Docker and run the server and tests with the .NET SDK
 cd server
 docker compose up -d db
 dotnet run --project src/SecureChat.Server     # listens on 0.0.0.0:9000
-dotnet test                                    # 17 integration tests
+dotnet test                                    # integration tests
 ```
 
 The default connection string in [appsettings.json](src/SecureChat.Server/appsettings.json) points at this database. Each test run creates a temporary `securechat_test_*` database and drops it afterwards. Set `SECURECHAT_TEST_POSTGRES` (a connection string without `Database=`) to test against a different server.
@@ -115,7 +117,20 @@ On first start the server creates `data/` in the working directory:
 | File | Purpose |
 |---|---|
 | `data/ca.pfx` | CA certificate **and private key**. Keep it secret; anyone with it can issue certificates. |
-| `data/ca.crt` | CA certificate only. Give this to every client as its trust anchor. |
+| `data/ca.crt` | CA certificate only, the clients' trust anchor. |
+| `data/securechat-server.json` | Client config file: name, address, port and `ca.crt` in one. Rewritten on every start. Give this to the clients; the app imports it with **Import from file**. |
+
+The config file looks like this. `host` is `Server:PublicHost`, `port` is `Server:PublicPort`, and `name` is left out when `Server:Name` is not set:
+
+```json
+{
+  "format": "securechat-server/1",
+  "name": "Lab",
+  "host": "203.0.113.10",
+  "port": 9000,
+  "caCertificate": "-----BEGIN CERTIFICATE-----\nMIID...\n-----END CERTIFICATE-----\n"
+}
+```
 
 Deleting `data/` creates a new CA, and existing client certificates stop working. Users also have to register again, because the database still holds their old certificates.
 
@@ -128,6 +143,9 @@ Set values in [appsettings.json](src/SecureChat.Server/appsettings.json), with e
 | `Server:Port` | `9000` | |
 | `Server:BindAddress` | `0.0.0.0` | |
 | `Server:HostNames` | `localhost`, `127.0.0.1` | Written into the server certificate. Add the LAN IP or host name clients connect to. |
+| `Server:PublicHost` | last `HostNames` entry that is not localhost or loopback | The address in the client config file. Also added to the server certificate. |
+| `Server:PublicPort` | `Server:Port` | The port in the client config file. Set it when the port is mapped (Docker sets it to `CHAT_PORT`). |
+| `Server:Name` | (none) | The server's name in the app, from the client config file. |
 | `Server:DataDirectory` | `data` | Relative to the working directory. |
 | `Database:ConnectionString` | the compose database on localhost | PostgreSQL connection string. Required. |
 
@@ -146,13 +164,15 @@ Responses echo the request's `requestId`. Server pushes (`DELIVER`, `PENDING`, `
 | Request | Response | Notes |
 |---|---|---|
 | `REGISTER {username, password, csrPem}` | `REGISTERED {certificatePem}` | Connect **without** a client certificate. CSR subject must be `CN=<username>`, RSA ≥ 2048. |
-| `LOGIN {username, password}` | `LOGIN_OK {onlineUsers}`, then `PENDING {count}` and one `DELIVER` per pending message | The TLS client certificate must be the user's. |
+| `ENROLL_DEVICE {username, password, csrPem}` | `DEVICE_ENROLLED {certificatePem}` | Moves an existing account to a new device. Connect **without** a client certificate. The new certificate replaces the old one: the old device gets `ERROR {LOGGED_IN_ELSEWHERE}` if it is online, and `ERROR {DEVICE_REPLACED}` when it next tries to log in. |
+| `LOGIN {username, password}` | `LOGIN_OK {onlineUsers}`, then `PENDING {count}` and one `DELIVER` per pending message | The TLS client certificate must be the user's current one. |
 | `LOGOUT` | (connection closes) | |
 | `GET_CERT {username}` | `CERT {username, certificatePem}` | |
 | `CREATE_GROUP {name, members}` | `GROUP_CREATED {groupId}` | The creator is added automatically. |
 | `GET_GROUPS` | `GROUPS {groups}` | Groups the caller belongs to. |
 | `GET_GROUP_MEMBERS {groupId}` | `MEMBERS {groupId, members[{username, certificatePem}]}` | Members only. |
 | `GET_ONLINE_USERS` | `ONLINE_USERS {users[{username, certificatePem}]}` | |
+| `GET_USERS` | `USERS {users}` | Every registered username, online or not. |
 | `SEND_DIRECT` / `SEND_GROUP` / `SEND_BROADCAST` | `SENT {messageId}` | See below. |
 | `ACK {messageId}` | (none) | Marks the message delivered for the caller. |
 
@@ -170,3 +190,5 @@ The body is `{messageId, target, ciphertext, iv, wrappedKeys, signature, timesta
 `target` is the recipient's username (direct), the group id as a string (group), or `*` (broadcast). The server rejects the message if the wrapped keys don't match the recipients exactly (`KEYS_MISMATCH`, or `MEMBERS_CHANGED` for groups) or if the signature fails (`BAD_SIGNATURE`).
 
 Receivers get `DELIVER {messageId, from, type, target, ciphertext, iv, wrappedKey, signature, timestamp, contentHash}`. They should verify the signature with the sender's certificate, check `contentHash`, decrypt, then send `ACK`. When every recipient has ACKed, the server deletes the message content and keeps only its hash, so clients must keep their own history. A message may arrive twice (for example after a reconnect before the ACK), so clients should ignore message ids they have already shown.
+
+A user's certificate changes when they move to a new device (`ENROLL_DEVICE`), so clients should not keep other users' certificates for long; the new device logging in triggers a `PRESENCE` for that user, which is a good moment to forget the cached one. Messages that were still pending for the old device were encrypted for the old key, so the new device cannot read them.

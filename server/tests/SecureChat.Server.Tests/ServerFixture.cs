@@ -28,6 +28,9 @@ public sealed class ServerFixture : IAsyncLifetime
 
     public X509Certificate2 CaCertificate { get; private set; } = null!;
 
+    /// <summary>Holds ca.pfx, ca.crt and the client config file.</summary>
+    public string DataDirectory => _dataDirectory;
+
     public async Task InitializeAsync()
     {
         var builder = ServerHost.CreateBuilder([]);

@@ -56,6 +56,36 @@ public sealed class AuthService(
     }
 
     /// <summary>
+    /// Signs a new device's key for an existing user and makes it the user's only certificate, so the
+    /// previous device can no longer log in. Needs only the password, like signing in on a new phone.
+    /// Messages still pending for the user were encrypted for the old key; they are delivered as usual and
+    /// the new device shows them as unreadable.
+    /// </summary>
+    /// <returns>The issued client certificate as PEM.</returns>
+    public async Task<string> EnrollDeviceAsync(EnrollDeviceRequest request, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var user = await db.Users.SingleOrDefaultAsync(u => u.Username == request.Username, ct);
+
+        if (user is null)
+        {
+            hasher.VerifyDummy(request.Password);
+            throw new ChatException(ErrorCodes.AuthFailed, "Invalid username or password.");
+        }
+        if (!hasher.Verify(request.Password, user.PasswordHash))
+        {
+            throw new ChatException(ErrorCodes.AuthFailed, "Invalid username or password.");
+        }
+
+        using X509Certificate2 certificate = ca.SignCsr(request.CsrPem, request.Username);
+        string certPem = certificate.ExportCertificatePem();
+        user.CertPem = certPem;
+        user.CertSerial = certificate.SerialNumber;
+        await db.SaveChangesAsync(ct);
+        return certPem;
+    }
+
+    /// <summary>
     /// Requires the right password and that the TLS client certificate is the one issued to this user.
     /// The certificate chain itself was already checked during the TLS handshake.
     /// </summary>
@@ -73,9 +103,17 @@ public sealed class AuthService(
         {
             throw new ChatException(ErrorCodes.AuthFailed, "Invalid username or password.");
         }
-        if (tlsCertificate is null || tlsCertificate.SerialNumber != user.CertSerial)
+        if (tlsCertificate is null)
         {
             throw new ChatException(ErrorCodes.AuthFailed, "The TLS client certificate does not belong to this user.");
+        }
+        if (tlsCertificate.SerialNumber != user.CertSerial)
+        {
+            // The CA only issues CN=<username> to this user, so an older certificate with this name means
+            // the account was enrolled on another device since (see EnrollDeviceAsync).
+            throw tlsCertificate.GetNameInfo(X509NameType.SimpleName, forIssuer: false) == request.Username
+                ? new ChatException(ErrorCodes.DeviceReplaced, "This account is now used on another device.")
+                : new ChatException(ErrorCodes.AuthFailed, "The TLS client certificate does not belong to this user.");
         }
 
         user.LastSeenAt = DateTime.UtcNow;

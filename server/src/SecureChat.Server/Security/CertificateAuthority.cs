@@ -12,6 +12,7 @@ namespace SecureChat.Server.Security;
 /// <list type="bullet">
 /// <item><c>ca.pfx</c>: CA certificate and private key. Keep this secret.</item>
 /// <item><c>ca.crt</c>: CA certificate only (PEM). Ship this with every client as its trust anchor.</item>
+/// <item><c>securechat-server.json</c>: the address, port and ca.crt together, for the app to import (see <see cref="ClientConfigFile"/>).</item>
 /// </list>
 /// A fresh TLS server certificate is issued from the CA on every start.
 /// </summary>
@@ -48,14 +49,18 @@ public sealed class CertificateAuthority : IDisposable
 
         _rootPublic = X509CertificateLoader.LoadCertificate(_root.RawData);
         RootCertificatePath = Path.Combine(opts.DataDirectory, "ca.crt");
-        File.WriteAllText(RootCertificatePath, _rootPublic.ExportCertificatePem());
+        RootCertificatePem = _rootPublic.ExportCertificatePem();
+        File.WriteAllText(RootCertificatePath, RootCertificatePem);
 
-        string[] hostNames = opts.HostNames.Length > 0 ? opts.HostNames.Distinct().ToArray() : ["localhost", "127.0.0.1"];
+        string[] hostNames = opts.CertificateHostNames();
         ServerCertificate = IssueServerCertificate(hostNames);
         logger.LogInformation("Issued server certificate for {HostNames}", string.Join(", ", hostNames));
     }
 
     public string RootCertificatePath { get; }
+
+    /// <summary>The CA certificate (ca.crt) as PEM.</summary>
+    public string RootCertificatePem { get; }
 
     public X509Certificate2 ServerCertificate { get; }
 

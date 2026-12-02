@@ -5,6 +5,12 @@ namespace SecureChat.Protocol;
 public sealed record RegisterRequest(string Username, string Password, string CsrPem);
 public sealed record RegisteredResponse(string CertificatePem);
 
+/// <summary>
+/// Moves an existing account to a new device: the new key's certificate replaces the old one, so the old
+/// device can no longer log in. Answered with DEVICE_ENROLLED and a <see cref="RegisteredResponse"/> body.
+/// </summary>
+public sealed record EnrollDeviceRequest(string Username, string Password, string CsrPem);
+
 public sealed record LoginRequest(string Username, string Password);
 public sealed record LoginOkResponse(IReadOnlyList<string> OnlineUsers);
 
@@ -22,6 +28,9 @@ public sealed record UserCertificate(string Username, string CertificatePem);
 public sealed record MembersResponse(long GroupId, IReadOnlyList<UserCertificate> Members);
 
 public sealed record OnlineUsersResponse(IReadOnlyList<UserCertificate> Users);
+
+/// <summary>Every registered username, online or not.</summary>
+public sealed record UsersResponse(IReadOnlyList<string> Users);
 
 /// <summary>
 /// Body of SEND_DIRECT, SEND_GROUP and SEND_BROADCAST.
@@ -79,5 +88,8 @@ public static class ErrorCodes
     public const string BadSignature = "BAD_SIGNATURE";
     public const string DuplicateId = "DUPLICATE_ID";
     public const string LoggedInElsewhere = "LOGGED_IN_ELSEWHERE";
+
+    /// <summary>LOGIN with an older certificate of this user: the account has moved to another device.</summary>
+    public const string DeviceReplaced = "DEVICE_REPLACED";
     public const string Internal = "INTERNAL_ERROR";
 }

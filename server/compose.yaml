@@ -3,11 +3,13 @@
 #
 # Start:  docker compose up -d --build      (from the server/ folder)
 # Logs:   docker compose logs -f chat
-# CA certificate for clients:  docker compose cp chat:/app/data/ca.crt ./ca.crt
+# Config file for the app (address, port and CA in one):  docker compose cp chat:/app/data/securechat-server.json .
+# CA certificate only:  docker compose cp chat:/app/data/ca.crt ./ca.crt
 #
 # Optional .env file next to this one (or another file passed with --env-file):
 #   POSTGRES_PASSWORD=...        database password (default: securechat-dev). Set it on a real server.
 #   SERVER_HOST=203.0.113.10     public IP or DNS name clients use to reach this machine
+#   SERVER_NAME=Lab              name the app shows for this server (optional)
 #   CHAT_PORT=9000               host port of the chat server
 #   POSTGRES_LOCAL_PORT=5432     host port for database tools, bound to 127.0.0.1 only
 
@@ -48,6 +50,10 @@ services:
       Server__HostNames__0: localhost
       Server__HostNames__1: 127.0.0.1
       Server__HostNames__2: ${SERVER_HOST:-localhost}
+      # Written into securechat-server.json: what clients connect to from outside the container.
+      Server__PublicHost: ${SERVER_HOST:-localhost}
+      Server__PublicPort: ${CHAT_PORT:-9000}
+      Server__Name: ${SERVER_NAME:-}
       Database__ConnectionString: "Host=db;Database=securechat;Username=securechat;Password=${POSTGRES_PASSWORD:-securechat-dev}"
     # Always 9000 inside the container; change CHAT_PORT to move the host port.
     ports:

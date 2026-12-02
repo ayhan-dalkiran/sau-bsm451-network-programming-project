@@ -9,6 +9,31 @@ namespace SecureChat.Server.Tests;
 /// <summary>End-to-end tests over real TLS sockets. Each test follows one of the sequence diagrams in docs/uml.</summary>
 public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixture>
 {
+    // Client config file
+
+    [Fact]
+    public void ClientConfigFile_HoldsTheAddressPortAndCa()
+    {
+        var config = ClientConfigFile.Read(Path.Combine(server.DataDirectory, ClientConfigFile.FileName));
+
+        Assert.Equal(ClientConfigFile.CurrentFormat, config.Format);
+        Assert.Equal("localhost", config.Host);
+        Assert.Equal(server.Port, config.Port);
+        Assert.Equal(server.CaCertificate.ExportCertificatePem().Trim(), config.CaCertificate.Trim());
+    }
+
+    [Theory]
+    [InlineData(new[] { "localhost", "127.0.0.1", "10.0.2.2" }, null, "10.0.2.2")]
+    [InlineData(new[] { "localhost", "chat.example.org", "::1" }, null, "chat.example.org")]
+    [InlineData(new string[0], null, "localhost")]
+    [InlineData(new[] { "localhost" }, "203.0.113.10", "203.0.113.10")]
+    public void PublicHost_DefaultsToTheLastNonLoopbackHostName(string[] hostNames, string? publicHost, string expected)
+    {
+        var options = new ServerOptions { HostNames = hostNames, PublicHost = publicHost };
+        Assert.Equal(expected, options.ResolvePublicHost());
+        Assert.Contains(expected, options.CertificateHostNames());
+    }
+
     // 01 - Registration
 
     [Fact]
@@ -95,6 +120,55 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
         AssertType(PacketType.LoginOk, await aliceAgain.RequestAsync(PacketType.Login, new LoginRequest(alice.Username, alice.Password)));
 
         AssertError(ErrorCodes.LoggedInElsewhere, await alice.WaitForAsync(PacketType.Error));
+    }
+
+    // Moving to another device
+
+    [Fact]
+    public async Task EnrollDevice_SignsOutTheOldDevice_AndOnlyTheNewKeyCanLogIn()
+    {
+        await using var oldPhone = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await oldPhone.LoginAsync();
+        await bob.LoginAsync();
+
+        await using var newPhone = await EnrollDeviceAsync(server, oldPhone.Username, oldPhone.Password);
+        AssertError(ErrorCodes.LoggedInElsewhere, await oldPhone.WaitForAsync(PacketType.Error));
+
+        Assert.Equal(0, (await newPhone.LoginAsync()).Count);
+        AssertError(ErrorCodes.DeviceReplaced, await oldPhone.TryLoginAsync());
+
+        // Others now encrypt for the new key.
+        var cert = (await bob.RequestAsync(PacketType.GetCert, new GetCertRequest(oldPhone.Username))).Read<CertResponse>();
+        Assert.Equal(newPhone.PublicCertificate.CertificatePem, cert.CertificatePem);
+    }
+
+    [Fact]
+    public async Task EnrollDevice_WithWrongPassword_IsRejectedAndKeepsTheOldCertificate()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var intruder = await RegisterAsync(server, server.NewUsername("tmp"));
+        await intruder.ConnectAsync(certificate: null);
+
+        var reply = await intruder.RequestAsync(PacketType.EnrollDevice,
+            new EnrollDeviceRequest(alice.Username, "wrong-password", intruder.CreateCsr(alice.Username)));
+
+        AssertError(ErrorCodes.AuthFailed, reply);
+        await alice.LoginAsync();
+    }
+
+    [Fact]
+    public async Task GetUsers_ListsOfflineUsersToo()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var offline = await RegisterAsync(server, server.NewUsername("carol"));
+        await alice.LoginAsync();
+
+        var reply = await alice.RequestAsync(PacketType.GetUsers, new { });
+        AssertType(PacketType.Users, reply);
+        var users = reply.Read<UsersResponse>().Users;
+        Assert.Contains(alice.Username, users);
+        Assert.Contains(offline.Username, users);
     }
 
     // 03 - Direct message

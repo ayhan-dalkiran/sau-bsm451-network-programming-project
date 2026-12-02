@@ -5,7 +5,7 @@ using SecureChat.Server.Networking;
 
 namespace SecureChat.Server.Services;
 
-/// <summary>Look-ups clients need before encrypting: certificates, groups, online users.</summary>
+/// <summary>Look-ups clients need before encrypting: certificates, groups, online and registered users.</summary>
 public sealed class DirectoryService(IDbContextFactory<ChatDbContext> dbFactory, SessionRegistry registry)
 {
     public async Task<CertResponse> GetCertificateAsync(string username, CancellationToken ct)
@@ -90,6 +90,14 @@ public sealed class DirectoryService(IDbContextFactory<ChatDbContext> dbFactory,
             .Select(u => new UserCertificate(u.Username, u.CertPem))
             .ToListAsync(ct);
         return new OnlineUsersResponse(users);
+    }
+
+    /// <summary>Every registered user, including the caller and users who are offline.</summary>
+    public async Task<UsersResponse> GetUsersAsync(CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var users = await db.Users.OrderBy(u => u.Username).Select(u => u.Username).ToListAsync(ct);
+        return new UsersResponse(users);
     }
 
     /// <exception cref="ChatException">GROUP_NOT_FOUND</exception>

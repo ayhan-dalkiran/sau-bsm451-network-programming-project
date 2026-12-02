@@ -7,6 +7,7 @@ public enum PacketType
 {
     // Client -> server requests
     Register,
+    EnrollDevice,
     Login,
     Logout,
     GetCert,
@@ -14,6 +15,7 @@ public enum PacketType
     GetGroups,
     GetGroupMembers,
     GetOnlineUsers,
+    GetUsers,
     SendDirect,
     SendGroup,
     SendBroadcast,
@@ -21,12 +23,14 @@ public enum PacketType
 
     // Server -> client responses (echo the request's requestId)
     Registered,
+    DeviceEnrolled,
     LoginOk,
     Cert,
     GroupCreated,
     Groups,
     Members,
     OnlineUsers,
+    Users,
     Sent,
     Error,
 
