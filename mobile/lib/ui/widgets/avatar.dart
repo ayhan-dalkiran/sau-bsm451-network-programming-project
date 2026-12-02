@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Round avatar with the first letter of [name], as WhatsApp shows for contacts without a photo.
 /// Pass [icon] for groups and the broadcast channel.

@@ -48,6 +48,8 @@ dependencies:
   asn1lib: ^1.6.8
   file_picker: ^13.4.1
 
+  cupertino_ui: any
+  material_ui: any
 dev_dependencies:
   flutter_test:
     sdk: flutter

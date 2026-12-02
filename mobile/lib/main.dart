@@ -1,5 +1,7 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,7 +15,12 @@ import 'ui/theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  runApp(ProviderScope(overrides: [prefsProvider.overrideWithValue(prefs)], child: const SecureChatApp()));
+  runApp(
+    ProviderScope(
+      overrides: [prefsProvider.overrideWithValue(prefs)],
+      child: const SecureChatApp(),
+    ),
+  );
 }
 
 class SecureChatApp extends ConsumerWidget {
@@ -43,8 +50,8 @@ class SecureChatApp extends ConsumerWidget {
       home: restoring
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : signedIn
-              ? const HomeScreen()
-              : const LoginScreen(),
+          ? const HomeScreen()
+          : const LoginScreen(),
     );
   }
 }

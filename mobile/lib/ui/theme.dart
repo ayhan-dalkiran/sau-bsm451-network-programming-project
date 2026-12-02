@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Colours that Material's ColorScheme has no slot for: chat bubbles, wallpaper and ticks.
 @immutable
