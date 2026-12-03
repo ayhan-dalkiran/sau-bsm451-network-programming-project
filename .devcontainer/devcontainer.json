@@ -51,14 +51,18 @@
         "ms-dotnettools.csdevkit",
         "ms-dotnettools.csharp",
         "ms-dotnettools.vscode-dotnet-runtime",
-        "ms-azuretools.vscode-containers"
+        "ms-azuretools.vscode-containers",
+        "jebbs.plantuml"
       ],
       "settings": {
         "dotnet.defaultSolution": "server/SecureChat.slnx",
         "dart.flutterSdkPath": "/opt/flutter",
         "dart.checkForSdkUpdates": false,
         "dart.debugExternalPackageLibraries": false,
-        "dart.debugSdkLibraries": false
+        "dart.debugSdkLibraries": false,
+        // Preview with the PlantUML pinned in the Dockerfile, so previews match `plantuml` renders.
+        "plantuml.jar": "/opt/plantuml/plantuml.jar",
+        "plantuml.commandArgs": ["-Djava.awt.headless=true"]
       }
     }
   }
