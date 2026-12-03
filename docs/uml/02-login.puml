@@ -7,43 +7,69 @@ actor User
 participant "Client" as C
 participant "Server" as S
 database "Database" as DB
+participant "Earlier session\nof the same user" as P
 participant "Other online\nclients" as O
 
-User -> C : enter password
-C -> C : unlock private key with password
+User -> C : enter username + password
+C -> C : unlock private key with password\n(from this server's secure storage)
 
-C -> S : TCP connect
-group Mutual TLS handshake
-  S --> C : server certificate
-  C -> C : verify against CA root
-  C -> S : client certificate + proof of private key
-  S -> S : verify against CA root,\ncheck expiry
-end
-
-C -> S : LOGIN {username, password}
-S -> DB : SELECT password_hash, cert_serial\nWHERE username = ?
-
-alt wrong password, or TLS certificate\ndoes not belong to this username
-  S --> C : ERROR {AUTH_FAILED}
-  S -> S : close connection
-  C --> User : show error
-else credentials valid
-  S -> S : SessionRegistry.add(username, session)
-  S --> C : LOGIN_OK {onlineUsers}
-  S -> O : PRESENCE {username, ONLINE}
-  ref over C, S, DB
-    06 - Offline message delivery
+alt no key for this user on this device
+  C --> User : offer to move the account here
+  ref over C, S
+    10 - Moving an account to a new device
   end ref
+else wrong password (key does not decrypt)
+  C --> User : show error
+else key unlocked
+  C -> S : TCP connect
+  group Mutual TLS handshake
+    S --> C : server certificate
+    C -> C : verify against the server's CA
+    C -> S : client certificate + proof of private key
+    S -> S : verify against CA root,\ncheck expiry
+  end
+
+  C -> S : LOGIN {username, password}
+  S -> DB : SELECT password_hash, cert_serial\nWHERE username = ?
+
+  alt unknown user, wrong password, or TLS certificate\nnot issued to this username
+    S --> C : ERROR {AUTH_FAILED}
+    S -> S : close connection
+    C --> User : show error
+  else TLS certificate has CN = username\nbut an older serial than cert_serial
+    S --> C : ERROR {DEVICE_REPLACED}
+    S -> S : close connection
+    C --> User : the account now lives on another device;\noffer to move it back here (see 10)
+  else credentials valid
+    S -> DB : UPDATE users SET last_seen_at = now()
+    S -> S : previous = SessionRegistry.add(username, session)
+    opt user was already logged in on another connection
+      S -> P : ERROR {LOGGED_IN_ELSEWHERE}
+      S -> P : close connection
+      P -> P : stop reconnecting,\nshow "signed in elsewhere"
+    end
+    S --> C : LOGIN_OK {onlineUsers (other than the caller)}
+    S -> O : PRESENCE {username, ONLINE}
+    O -> O : forget cached certificate of username\n(it may have a new device and key)
+    ref over C, S, DB
+      06 - Offline message delivery
+    end ref
+  end
 end
 
 == Later: user logs out or connection drops ==
 
 alt user clicks logout
   C -> S : LOGOUT
+  S -> S : close connection
 else socket closed / read timeout
   S -> S : detect closed connection
+  C -> C : reconnect and LOGIN again with backoff\n(2 s, doubling up to 30 s); stop on\nAUTH_FAILED or DEVICE_REPLACED
 end
-S -> S : SessionRegistry.remove(username)
-S -> O : PRESENCE {username, OFFLINE}
+opt this session is still the user's current one
+  S -> S : SessionRegistry.remove(username, session)
+  S -> DB : UPDATE users SET last_seen_at = now()
+  S -> O : PRESENCE {username, OFFLINE}
+end
 
 @enduml

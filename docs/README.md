@@ -7,7 +7,7 @@ UML diagrams for the secure messaging application (BSM-451, Topic 1), written in
 | File | Type | Shows |
 |---|---|---|
 | [01-registration.puml](uml/01-registration.puml) | Sequence | Key pair generation, CSR, certificate issued by the private CA |
-| [02-login.puml](uml/02-login.puml) | Sequence | Mutual TLS, password login, presence, disconnect |
+| [02-login.puml](uml/02-login.puml) | Sequence | Mutual TLS, password login, one session per user, presence, disconnect |
 | [03-direct-message.puml](uml/03-direct-message.puml) | Sequence | E2E encrypted message to a single user |
 | [04-group-message.puml](uml/04-group-message.puml) | Sequence | Group creation and E2E encrypted group message |
 | [05-broadcast-message.puml](uml/05-broadcast-message.puml) | Sequence | E2E encrypted message to all connected users |
@@ -15,6 +15,7 @@ UML diagrams for the secure messaging application (BSM-451, Topic 1), written in
 | [07-class-diagram.puml](uml/07-class-diagram.puml) | Class | Client, server and shared protocol classes |
 | [08-database-er.puml](uml/08-database-er.puml) | ER | Database tables and relations |
 | [09-deployment.puml](uml/09-deployment.puml) | Deployment | Machines, components and trust boundaries |
+| [10-device-enrollment.puml](uml/10-device-enrollment.puml) | Sequence | Moving an account to a new device; the old device is signed out |
 
 `_style.iuml` holds the shared styling and is included by every diagram.
 

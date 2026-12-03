@@ -26,19 +26,28 @@ group End-to-end encryption (on Alice's device)
 end
 
 A -> S : SEND_BROADCAST {msgId, C, iv,\nwrappedKeys: {u: wk_u}, sig, timestamp}
-S -> S : h = SHA-256(C || iv)
-S -> DB : INSERT messages {type: BROADCAST, C, iv, sig, h}\nINSERT message_recipients per user in wrappedKeys
-S --> A : SENT {msgId}
 
-loop for each recipient u != Alice
-  alt u is still online
-    S -> O : DELIVER {msgId, from: alice, C, iv,\nwk_u, sig, timestamp, h}
-    O -> O : verify sig + hash, unwrap K, decrypt
-    O -> S : ACK {msgId}
-    S -> DB : UPDATE delivered_at = now()
-    S -> DB : if it was the last pending recipient:\nNULL content and wrapped keys, keep content_hash
-  else u disconnected after step 4
-    S -> S : keep pending (see 06)
+alt no wrapped key for Alice herself
+  S --> A : ERROR {KEYS_MISMATCH}
+else a key owner is not a registered user
+  S --> A : ERROR {USER_NOT_FOUND}
+else sig does not verify with Alice's stored certificate
+  S --> A : ERROR {BAD_SIGNATURE}
+else valid
+  S -> S : h = SHA-256(C || iv)
+  S -> DB : INSERT messages {type: BROADCAST, C, iv, sig, h}\nINSERT message_recipients per user in wrappedKeys
+  S --> A : SENT {msgId}
+
+  loop for each recipient u != Alice
+    alt u is still online
+      S -> O : DELIVER {msgId, from: alice, C, iv,\nwk_u, sig, timestamp, h}
+      O -> O : verify hash + sig, unwrap K, decrypt\n("unreadable" placeholder if a check fails)
+      O -> S : ACK {msgId}
+      S -> DB : UPDATE delivered_at = now()
+      S -> DB : if it was the last pending recipient:\nNULL content and wrapped keys, keep content_hash
+    else u disconnected after step 4
+      S -> S : keep pending (see 06)
+    end
   end
 end
 

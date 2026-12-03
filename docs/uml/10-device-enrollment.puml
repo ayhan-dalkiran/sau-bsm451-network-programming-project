@@ -1,0 +1,75 @@
+@startuml 10-device-enrollment
+!include _style.iuml
+title 10 - Moving an Account to a New Device
+autonumber
+
+actor User
+participant "New device\n(Client)" as N
+participant "Server" as S
+participant "Certificate\nAuthority (CA)" as CA
+database "Database" as DB
+participant "Old device\n(Client)" as D
+participant "Other online\nclients" as O
+
+note over N
+  Starts when login fails on this device because it has
+  no key for the user, or because the server answered
+  DEVICE_REPLACED (see 02). A user has one active device
+  per server: the newest certificate is the only valid one.
+end note
+
+N --> User : "Use this device? The other device\nwill be signed out."
+User -> N : confirm
+
+N -> N : generate new RSA-2048 key pair
+N -> N : build CSR (CN = username)
+N -> S : TCP connect + TLS handshake\n(no client certificate)
+N -> S : ENROLL_DEVICE {username, password, csr}
+S -> DB : SELECT password_hash WHERE username = ?
+
+alt unknown user or wrong password
+  S --> N : ERROR {AUTH_FAILED}
+  S -> S : close connection
+  N --> User : show error
+else password correct
+  S -> CA : signCsr(csr, username)
+  CA --> S : new user certificate (X.509)
+  S -> DB : UPDATE users SET cert_pem, cert_serial\n(the old certificate stops working)
+  S --> N : DEVICE_ENROLLED {certificate}
+
+  opt old device is online
+    S -> D : ERROR {LOGGED_IN_ELSEWHERE}
+    S -> S : close the old session,\nSessionRegistry.remove(username)
+    S -> O : PRESENCE {username, OFFLINE}
+    D -> D : stop reconnecting,\nshow "signed in on another device"
+  end
+
+  N -> N : verify certificate chain, CN == username
+  N -> N : store new key + certificate,\nkey encrypted with the password
+  N -> S : close connection
+  ref over N, S, DB
+    02 - Login with the new certificate (mutual TLS),
+    then 06 - Offline message delivery
+  end ref
+  S -> O : PRESENCE {username, ONLINE}
+  O -> O : forget cached certificate of username;\nthe next message fetches the new one\nwith GET_CERT (see 03)
+end
+
+== Later: the old device tries to sign in again ==
+
+D -> S : TCP connect + mutual TLS\n(old certificate, still CA-signed)
+D -> S : LOGIN {username, password}
+S -> DB : SELECT password_hash, cert_serial
+S -> S : certificate CN == username,\nbut serial != cert_serial
+S --> D : ERROR {DEVICE_REPLACED}
+S -> S : close connection
+D --> User : "This account is now used on another device"\n(it can be moved back with ENROLL_DEVICE)
+
+note over N, D
+  Messages that were still pending for the user were encrypted for the
+  old key. They are delivered to the new device as usual and shown as
+  "unreadable". Chat history is kept only on each device (local SQLite),
+  so the old history stays on the old device.
+end note
+
+@enduml

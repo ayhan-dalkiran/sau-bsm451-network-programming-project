@@ -2,13 +2,15 @@
 !include _style.iuml
 title 09 - Deployment and Trust Boundaries
 
-node "User machine (one per user)" as UM {
+node "User device (Android, Flutter app)\none active device per user and server" as UM {
   component "Client application" as CA {
-    [Chat UI]
-    [CryptoService]
-    [ClientConnection]
+    [UI screens]
+    [ChatClient x servers] as CC
+    [ChatConnection] as CONN
   }
-  file "Local key store\n(private key encrypted with password,\nown certificate, CA root)" as KS
+  file "Secure storage, per server\n(private key encrypted with password,\nown certificate; optional remembered login)" as KS
+  database "Local SQLite, per server and user\n(decrypted chat history)" as LDB
+  file "Server list\n(name, host, port, CA certificate\nfor each server)" as SL
 }
 
 node "Server machine" as SM {
@@ -17,9 +19,13 @@ node "Server machine" as SM {
     [ClientSession x N] as CS
     [MessageRouter]
     [AuthService]
+    [DirectoryService]
     [CertificateAuthority]
   }
-  file "CA private key\n+ CA certificate\n(one volume per chat server)" as CAK
+  folder "Data volume (one per chat server)" as VOL {
+    file "ca.pfx\n(CA private key + certificate)" as CAK
+    file "ca.crt +\nsecurechat-server.json\n(name, host, port, CA certificate)" as CFG
+  }
 }
 
 database "PostgreSQL\n(one database per chat server)" as DB {
@@ -30,23 +36,37 @@ database "PostgreSQL\n(one database per chat server)" as DB {
   [message_recipients]
 }
 
-[CryptoService] --> KS
-[ClientConnection] <--> L : TCP + mutual TLS\n(port 9000, 9001, ...)
+actor "Server admin" as ADM
+
+[UI screens] --> CC
+CC --> CONN
+CC --> KS
+CC --> LDB
+CC --> SL
+CONN <--> L : TCP + mutual TLS\n(port 9000, 9001, ...)
 L --> CS
 CS --> [MessageRouter]
 CS --> [AuthService]
+CS --> [DirectoryService]
 [AuthService] --> [CertificateAuthority]
 [CertificateAuthority] --> CAK
+L --> CFG : writes on every start
 [MessageRouter] --> DB : SQL
 [AuthService] --> DB : SQL
+[DirectoryService] --> DB : SQL
+ADM ..> CFG : docker compose cp
+ADM ..> SL : hands the file to users,\nwho import it in the app
 
 note bottom of UM
-  Plaintext and the user's private key
-  exist only on this machine.
+  Plaintext and the user's private key exist only on
+  this device. Moving the account to a new device
+  (see 10) issues a new key and certificate; the old
+  history stays on the old device.
 end note
 
 note bottom of SM
-  The server relays and stores ciphertext only.
+  The server relays and stores ciphertext only, and drops
+  it once every recipient has ACKed (content_hash stays).
   TLS protects metadata in transit; E2E encryption
   protects content even from the server.
 end note

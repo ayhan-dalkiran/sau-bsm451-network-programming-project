@@ -10,34 +10,51 @@ participant "Certificate\nAuthority (CA)" as CA
 database "Database" as DB
 
 note over C
-  The CA root certificate is bundled
-  with the client as its trust anchor.
+  Before registering, the user adds the server by importing its
+  securechat-server.json (name, host, port, CA certificate) or by
+  pasting its ca.crt. The app bundles no CA: the imported CA
+  certificate is the only trust anchor for that server.
 end note
 
 User -> C : choose username + password
 C -> C : generate RSA-2048 key pair
-C -> C : store private key locally,\nencrypted with the password
 C -> C : build CSR (CN = username)
 
-C -> S : TCP connect + TLS handshake
+C -> S : TCP connect + TLS handshake\n(no client certificate yet)
 S --> C : server certificate
-C -> C : verify server certificate\nagainst CA root
+C -> C : verify server certificate\nagainst the server's CA
 
 C -> S : REGISTER {username, password, csr}
-S -> DB : SELECT user WHERE username = ?
 
-alt username already taken
-  S --> C : ERROR {USERNAME_TAKEN}
+alt username or password format invalid
+  S --> C : ERROR {BAD_REQUEST}
   C --> User : show error
-else username available
-  S -> CA : signCsr(csr)
-  CA -> CA : check CN == username,\nassign serial + validity period
-  CA --> S : user certificate (X.509)
-  S -> S : password_hash = PBKDF2-SHA256(password, salt)
-  S -> DB : INSERT users {username, password_hash,\ncert_pem, cert_serial}
-  S --> C : REGISTERED {certificate}
-  C -> C : verify certificate chain,\nstore certificate locally
-  C --> User : registration complete
+else
+  S -> DB : SELECT user WHERE username = ?
+  alt username already taken
+    S --> C : ERROR {USERNAME_TAKEN}
+    C --> User : show error
+  else username available
+    S -> CA : signCsr(csr, username)
+    CA -> CA : check CSR signature, CN == username,\nRSA key >= 2048 bits; assign serial,\nvalid for one year
+    alt CSR rejected
+      CA --> S : error
+      S --> C : ERROR {INVALID_CSR}
+    else CSR accepted
+      CA --> S : user certificate (X.509)
+      S -> S : password_hash = PBKDF2-SHA256(password, salt)
+      S -> DB : INSERT users {username, password_hash,\ncert_pem, cert_serial}
+      S --> C : REGISTERED {certificate}
+      C -> C : verify certificate chain to the CA,\nCN == username
+      C -> C : store private key + certificate in secure storage,\nkey encrypted with the password\n(PBKDF2-SHA256 -> AES-256-GCM, one entry per server)
+      C -> S : close connection
+      ref over C, S, DB
+        02 - Login (the client logs in right away
+        with the new certificate)
+      end ref
+      C --> User : registration complete
+    end
+  end
 end
 
 @enduml

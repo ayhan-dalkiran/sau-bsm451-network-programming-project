@@ -31,23 +31,43 @@ note right of S
   The server only sees ciphertext.
   It never has K or the plaintext.
 end note
-S -> S : h = SHA-256(C || iv)
-S -> DB : INSERT messages {type: DIRECT, C, iv, sig, content_hash: h}\nINSERT message_recipients (bob, wk_bob, delivered_at: NULL)\nINSERT message_recipients (alice, wk_alice, delivered_at: now)
-S --> A : SENT {msgId}
+S -> DB : check msgId, users and certificates
 
-alt Bob is online
-  S -> B : DELIVER {msgId, from: alice, C, iv,\nwk_bob, sig, timestamp, h}
-  B -> B : verify Alice's certificate and sig
-  B -> B : check SHA-256(C || iv) == h
-  B -> B : K = RSA-OAEP-decrypt(bob.privateKey, wk_bob)
-  B -> B : plaintext = AES-GCM-decrypt(K, iv, C)
-  B --> Bob : show message
-  B -> S : ACK {msgId}
-  S -> DB : UPDATE message_recipients\nSET delivered_at = now()
-  S -> DB : no recipient pending:\nSET ciphertext, iv, signature, wrapped_key = NULL\n(content_hash is kept)
-else Bob is offline
-  S -> S : keep row pending\n(delivered_at = NULL)
-  note right of S : delivered at Bob's next login\n(see 06)
+alt msgId already stored from Alice (re-send after a lost reply)
+  S --> A : SENT {msgId}
+  note right of S : nothing is stored or delivered again
+else msgId used by another sender
+  S --> A : ERROR {DUPLICATE_ID}
+else Bob does not exist
+  S --> A : ERROR {USER_NOT_FOUND}
+else wrappedKeys are not exactly {alice, bob}
+  S --> A : ERROR {KEYS_MISMATCH}
+else sig does not verify with Alice's stored certificate
+  S --> A : ERROR {BAD_SIGNATURE}
+else valid
+  S -> S : h = SHA-256(C || iv)
+  S -> DB : INSERT messages {type: DIRECT, C, iv, sig, content_hash: h}\nINSERT message_recipients (bob, wk_bob, delivered_at: NULL)\nINSERT message_recipients (alice, wk_alice, delivered_at: now)
+  S --> A : SENT {msgId}
+
+  alt Bob is online
+    S -> B : DELIVER {msgId, from: alice, C, iv,\nwk_bob, sig, timestamp, h}
+    B -> B : check SHA-256(C || iv) == h
+    B -> B : verify Alice's certificate and sig
+    B -> B : K = RSA-OAEP-decrypt(bob.privateKey, wk_bob)
+    B -> B : plaintext = AES-GCM-decrypt(K, iv, C)
+    alt every check passed
+      B --> Bob : show message
+    else a check or the decryption failed
+      B --> Bob : show "unreadable" placeholder
+    end
+    B -> B : save to local history
+    B -> S : ACK {msgId} (also for unreadable,\nso it is not re-sent at every login)
+    S -> DB : UPDATE message_recipients\nSET delivered_at = now()
+    S -> DB : no recipient pending:\nSET ciphertext, iv, signature, wrapped_key = NULL\n(content_hash is kept)
+  else Bob is offline
+    S -> S : keep row pending\n(delivered_at = NULL)
+    note right of S : delivered at Bob's next login\n(see 06)
+  end
 end
 
 @enduml

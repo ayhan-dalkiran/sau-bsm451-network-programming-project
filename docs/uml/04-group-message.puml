@@ -43,6 +43,8 @@ alt Alice is not a member
 else wrappedKeys do not match current members
   S --> A : ERROR {MEMBERS_CHANGED}
   note right of A : client fetches the member list\nagain and re-encrypts
+else sig does not verify with Alice's stored certificate
+  S --> A : ERROR {BAD_SIGNATURE}
 else valid
   S -> S : h = SHA-256(C || iv)
   S -> DB : INSERT messages {type: GROUP, groupId, C, iv, sig, h}\nINSERT message_recipients per member
@@ -50,7 +52,7 @@ else valid
   loop for each member m != Alice
     alt m is online
       S -> M : DELIVER {msgId, from: alice, groupId,\nC, iv, wk_m, sig, timestamp, h}
-      M -> M : verify sig + hash, unwrap K, decrypt
+      M -> M : verify hash + sig, unwrap K, decrypt\n("unreadable" placeholder if a check fails)
       M -> S : ACK {msgId}
       S -> DB : UPDATE delivered_at = now()\nWHERE message = msgId AND recipient = m
       S -> DB : if it was the last pending recipient:\nNULL content and wrapped keys, keep content_hash
