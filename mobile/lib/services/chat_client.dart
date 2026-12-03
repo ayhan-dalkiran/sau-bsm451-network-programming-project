@@ -35,7 +35,7 @@ class NoIdentityException implements Exception {
 ///
 /// [scope] keeps this server's keys and history apart from other servers' (see [KeyStore]).
 class ChatClient {
-  ChatClient({required this.host, required this.port, required this.caPem, this.scope = '', KeyStore? keyStore})
+  ChatClient({required this.host, required this.port, required this.caPem, required this.scope, KeyStore? keyStore})
       : _keyStore = keyStore ?? KeyStore(scope: scope),
         _verifier = CertVerifier(caPem);
 

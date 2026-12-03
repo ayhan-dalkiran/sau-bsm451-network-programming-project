@@ -26,19 +26,15 @@ class WrongPasswordException implements Exception {
 /// (PBKDF2-HMAC-SHA256 -> AES-256-GCM) inside the platform's secure storage. See docs/uml/09-deployment.puml.
 ///
 /// Each server has its own CA and accounts, so identities are kept per [scope] (the server's id).
-/// The empty scope is the server configured before the app supported several, and keeps its old key names.
 class KeyStore {
-  KeyStore({this.scope = '', FlutterSecureStorage? storage}) : _storage = storage ?? const FlutterSecureStorage();
+  KeyStore({required this.scope, FlutterSecureStorage? storage}) : _storage = storage ?? const FlutterSecureStorage();
 
   static const pbkdf2Iterations = 100000;
 
   final String scope;
   final FlutterSecureStorage _storage;
 
-  // '/' cannot appear in a username, so scoped keys never collide with the old 'identity.<username>' ones.
-  String _key(String username) => scope.isEmpty ? 'identity.$username' : 'identity/$scope/$username';
-
-  Future<bool> exists(String username) async => await _storage.containsKey(key: _key(username));
+  String _key(String username) => 'identity/$scope/$username';
 
   Future<void> save(Identity identity, String password) async {
     final salt = randomBytes(16);

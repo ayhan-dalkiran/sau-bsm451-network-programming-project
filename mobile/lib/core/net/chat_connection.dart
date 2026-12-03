@@ -28,8 +28,6 @@ class ChatConnection {
   /// Completes when the connection ends, whichever side ended it.
   Future<void> get closed => _closed.future;
 
-  bool get isOpen => _socket != null && !_closed.isCompleted;
-
   /// Connects with mutual TLS. Registration connects without a client certificate.
   Future<void> connect({String? certificatePem, String? privateKeyPem}) async {
     final context = SecurityContext(withTrustedRoots: false)

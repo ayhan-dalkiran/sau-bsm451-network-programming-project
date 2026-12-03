@@ -15,10 +15,6 @@ class CaMissingException implements Exception {
 class ServerProfile {
   const ServerProfile({required this.id, this.name = '', required this.host, required this.port, this.caPem = ''});
 
-  /// The id of the server configured before the app supported several. Its keys, history and
-  /// remembered sign-in keep their old, unscoped names (see KeyStore, LocalDb and RememberStore).
-  static const legacyId = '';
-
   final String id;
 
   /// Optional display name; [label] falls back to the host.
@@ -64,7 +60,6 @@ class ServerProfile {
 class ServerConfigFile {
   const ServerConfigFile({this.name, required this.host, required this.port, required this.caPem});
 
-  static const fileName = 'securechat-server.json';
   static const _formatPrefix = 'securechat-server/';
   static const _supportedFormat = 'securechat-server/1';
 
@@ -127,29 +122,10 @@ class ServersNotifier extends Notifier<ServerList> {
     final prefs = ref.read(prefsProvider);
     final raw = prefs.getString(_serversKey);
     final servers = raw == null
-        ? _migrateSingleServer()
+        ? <ServerProfile>[]
         : (jsonDecode(raw) as List).cast<Map<String, dynamic>>().map(ServerProfile.fromJson).toList();
     final activeId = prefs.getString(_activeKey);
     return ServerList(servers, _validActive(servers, activeId));
-  }
-
-  /// Turns the single server of earlier versions into the first profile, keeping its keys and history.
-  List<ServerProfile> _migrateSingleServer() {
-    final prefs = ref.read(prefsProvider);
-    if (!prefs.containsKey('host') && !prefs.containsKey('ca_pem')) return [];
-
-    final server = ServerProfile(
-      id: ServerProfile.legacyId,
-      // 10.0.2.2 was the default: how the Android emulator reaches the host machine.
-      host: prefs.getString('host') ?? '10.0.2.2',
-      port: prefs.getInt('port') ?? 9000,
-      caPem: prefs.getString('ca_pem') ?? '',
-    );
-    _save([server], server.id);
-    for (final key in ['host', 'port', 'ca_pem']) {
-      prefs.remove(key);
-    }
-    return [server];
   }
 
   static String? _validActive(List<ServerProfile> servers, String? id) =>

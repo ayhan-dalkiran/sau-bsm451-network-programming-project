@@ -41,9 +41,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Generating your encryption keys. This can take a few seconds.';
 
   @override
-  String get serverSettings => 'Server';
-
-  @override
   String get serverAddress => 'Server address';
 
   @override
@@ -136,20 +133,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get online => 'online';
 
   @override
-  String membersCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count members',
-      one: '1 member',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String get you => 'You';
-
-  @override
   String get noChats => 'No chats yet. Tap the button to start one.';
 
   @override
@@ -190,9 +173,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get loggedInElsewhere =>
       'You logged in from another device, so this session was closed.';
-
-  @override
-  String get ok => 'OK';
 
   @override
   String get servers => 'Servers';

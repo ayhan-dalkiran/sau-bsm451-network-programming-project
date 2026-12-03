@@ -41,9 +41,6 @@ class AppLocalizationsTr extends AppLocalizations {
       'Şifreleme anahtarların oluşturuluyor. Birkaç saniye sürebilir.';
 
   @override
-  String get serverSettings => 'Sunucu';
-
-  @override
   String get serverAddress => 'Sunucu adresi';
 
   @override
@@ -136,14 +133,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get online => 'çevrimiçi';
 
   @override
-  String membersCount(int count) {
-    return '$count üye';
-  }
-
-  @override
-  String get you => 'Sen';
-
-  @override
   String get noChats => 'Henüz sohbet yok. Başlatmak için düğmeye dokun.';
 
   @override
@@ -183,9 +172,6 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get loggedInElsewhere =>
       'Başka bir cihazdan giriş yaptın, bu oturum kapatıldı.';
-
-  @override
-  String get ok => 'Tamam';
 
   @override
   String get servers => 'Sunucular';

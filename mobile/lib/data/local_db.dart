@@ -65,11 +65,11 @@ class LocalDb {
   /// Fires after every write; listeners re-query.
   Stream<void> get changes => _changes.stream;
 
-  /// [scope] is the server's id; the empty scope keeps the file name used before there were several servers.
-  static Future<LocalDb> open(String username, {String scope = '', String? directory}) async {
+  /// [scope] is the server's id, so each server keeps its own history.
+  static Future<LocalDb> open(String username, {required String scope, String? directory}) async {
     final dir = directory ?? await getDatabasesPath();
     final db = await openDatabase(
-      p.join(dir, scope.isEmpty ? 'securechat_$username.db' : 'securechat_${scope}_$username.db'),
+      p.join(dir, 'securechat_${scope}_$username.db'),
       version: 1,
       onCreate: (db, _) async {
         await db.execute('''

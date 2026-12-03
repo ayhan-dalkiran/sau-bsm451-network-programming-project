@@ -24,18 +24,14 @@ void main() {
       expect(c.read(serversProvider).active, isNull);
     });
 
-    test('turns the single server of earlier versions into the legacy profile', () async {
-      final c = await containerWith({'host': '192.168.1.5', 'port': 9100, 'ca_pem': 'PEM'});
-      final server = c.read(serversProvider).active!;
-      expect(server.id, ServerProfile.legacyId);
-      expect((server.host, server.port, server.caPem), ('192.168.1.5', 9100, 'PEM'));
+    test('servers survive a restart', () async {
+      final c = await containerWith({});
+      c.read(serversProvider.notifier).add(name: 'Lab', host: '192.168.1.5', port: 9100, caPem: 'PEM');
 
-      // The old keys are gone and the profile survives a restart.
-      final prefs = c.read(prefsProvider);
-      expect(prefs.containsKey('host'), isFalse);
-      final again = ProviderContainer(overrides: [prefsProvider.overrideWithValue(prefs)]);
+      final again = ProviderContainer(overrides: [prefsProvider.overrideWithValue(c.read(prefsProvider))]);
       addTearDown(again.dispose);
-      expect(again.read(serversProvider).servers.single.host, '192.168.1.5');
+      final server = again.read(serversProvider).active!;
+      expect((server.name, server.host, server.port, server.caPem), ('Lab', '192.168.1.5', 9100, 'PEM'));
     });
 
     test('adding switches to the new server; removing the active one falls back to another', () async {
@@ -89,17 +85,16 @@ void main() {
   group('RememberStore scope', () {
     setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
-    test('keeps each server separate, and the legacy server under the old key', () async {
-      await RememberStore().save('ali', 'pw-legacy');
+    test('keeps each server separate', () async {
+      await RememberStore(scope: 'srv1').save('ali', 'pw-1');
       await RememberStore(scope: 'srv2').save('veli', 'pw-2');
 
-      expect((await RememberStore().load())?.username, 'ali');
+      expect((await RememberStore(scope: 'srv1').load())?.username, 'ali');
       expect((await RememberStore(scope: 'srv2').load())?.username, 'veli');
-      expect(await const FlutterSecureStorage().containsKey(key: 'remember'), isTrue);
 
       await RememberStore(scope: 'srv2').clear();
       expect(await RememberStore(scope: 'srv2').load(), isNull);
-      expect(await RememberStore().load(), isNotNull);
+      expect(await RememberStore(scope: 'srv1').load(), isNotNull);
     });
   });
 

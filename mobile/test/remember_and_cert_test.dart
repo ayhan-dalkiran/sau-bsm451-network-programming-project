@@ -40,11 +40,11 @@ void main() {
     setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
     test('returns nothing before anything was saved', () async {
-      expect(await RememberStore().load(), isNull);
+      expect(await RememberStore(scope: 'srv').load(), isNull);
     });
 
     test('keeps the credentials for 30 days', () async {
-      final store = RememberStore();
+      final store = RememberStore(scope: 'srv');
       await store.save('emu_ali', 'correct-horse', now: start);
 
       final day29 = await store.load(now: start.add(const Duration(days: 29, hours: 23)));
@@ -53,7 +53,7 @@ void main() {
     });
 
     test('drops them after 30 days and deletes the entry', () async {
-      final store = RememberStore();
+      final store = RememberStore(scope: 'srv');
       await store.save('emu_ali', 'correct-horse', now: start);
 
       expect(await store.load(now: start.add(const Duration(days: 30, minutes: 1))), isNull);
@@ -62,7 +62,7 @@ void main() {
     });
 
     test('clear forgets them', () async {
-      final store = RememberStore();
+      final store = RememberStore(scope: 'srv');
       await store.save('emu_ali', 'correct-horse', now: start);
       await store.clear();
 
@@ -71,7 +71,7 @@ void main() {
 
     test('a damaged entry is treated as expired', () async {
       FlutterSecureStorage.setMockInitialValues({'remember': 'not json'});
-      expect(await RememberStore().load(), isNull);
+      expect(await RememberStore(scope: 'srv').load(), isNull);
     });
   });
 }

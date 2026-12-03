@@ -158,12 +158,6 @@ abstract class AppLocalizations {
   /// **'Generating your encryption keys. This can take a few seconds.'**
   String get generatingKeys;
 
-  /// No description provided for @serverSettings.
-  ///
-  /// In en, this message translates to:
-  /// **'Server'**
-  String get serverSettings;
-
   /// No description provided for @serverAddress.
   ///
   /// In en, this message translates to:
@@ -338,18 +332,6 @@ abstract class AppLocalizations {
   /// **'online'**
   String get online;
 
-  /// No description provided for @membersCount.
-  ///
-  /// In en, this message translates to:
-  /// **'{count, plural, =1{1 member} other{{count} members}}'**
-  String membersCount(int count);
-
-  /// No description provided for @you.
-  ///
-  /// In en, this message translates to:
-  /// **'You'**
-  String get you;
-
   /// No description provided for @noChats.
   ///
   /// In en, this message translates to:
@@ -427,12 +409,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You logged in from another device, so this session was closed.'**
   String get loggedInElsewhere;
-
-  /// No description provided for @ok.
-  ///
-  /// In en, this message translates to:
-  /// **'OK'**
-  String get ok;
 
   /// No description provided for @servers.
   ///

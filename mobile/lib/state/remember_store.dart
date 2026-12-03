@@ -6,16 +6,16 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// so the app can sign in again by itself. The password has to be kept because it unlocks the private
 /// key and the server asks for it at every login.
 ///
-/// Kept per server [scope] (the server's id); the empty scope is the entry from before there were several servers.
+/// Kept per server [scope] (the server's id).
 class RememberStore {
-  RememberStore({this.scope = '', FlutterSecureStorage? storage}) : _storage = storage ?? const FlutterSecureStorage();
+  RememberStore({required this.scope, FlutterSecureStorage? storage}) : _storage = storage ?? const FlutterSecureStorage();
 
   static const lifetime = Duration(days: 30);
 
   final String scope;
   final FlutterSecureStorage _storage;
 
-  String get _key => scope.isEmpty ? 'remember' : 'remember/$scope';
+  String get _key => 'remember/$scope';
 
   Future<void> save(String username, String password, {DateTime? now}) => _storage.write(
         key: _key,
