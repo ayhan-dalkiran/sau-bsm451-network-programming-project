@@ -4,7 +4,7 @@ Flutter Android client for the [SecureChat server](../server). It implements the
 
 - **Transport:** TCP + TLS straight to the server, with the user's client certificate (mutual TLS). No gateway in between.
 - **End-to-end encryption:** AES-256-GCM per message, key wrapped with RSA-OAEP-SHA256 for every recipient and the sender, signed with RSA-PSS-SHA256. Byte-for-byte compatible with `SecureChat.Protocol`.
-- **Certificates:** the app creates the RSA-2048 key pair on the device, sends a CSR and checks every certificate it receives against the bundled CA root.
+- **Certificates:** the app creates the RSA-2048 key pair on the device, sends a CSR and checks every certificate it receives against the CA certificate imported for that server.
 - **Key storage:** the private key never leaves the device. It is encrypted with a key derived from the password (PBKDF2-HMAC-SHA256, 100 000 rounds, then AES-256-GCM) and kept in Android secure storage.
 - **History:** stored in a local SQLite database per server and user. The server has no history request, so a message read on one device is not shown on another.
 - **Several servers:** a Discord-style rail lists your servers; the menu button left of the title shows and hides it. Each keeps its own sign-in, keys and history, and stays connected while you look at another one.

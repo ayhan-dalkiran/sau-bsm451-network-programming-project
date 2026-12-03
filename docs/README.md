@@ -32,8 +32,10 @@ In VS Code, the **PlantUML** extension (`jebbs.plantuml`) previews with `Alt+D`.
 ## Design summary
 
 - **Transport:** TCP with mutual TLS. Both sides present certificates signed by the project's private CA.
+- **Trust anchor:** each chat server has its own CA. The app bundles none; users import the server's `securechat-server.json` (name, host, port, CA certificate) or paste its `ca.crt`.
 - **End-to-end encryption:** hybrid scheme. Each message is encrypted once with a random AES-256-GCM key; that key is wrapped with RSA-OAEP for every recipient (and the sender). Messages are signed with RSA-PSS.
 - **Server role:** relays and stores ciphertext only. It never sees plaintext or private keys.
 - **Storage:** every message is saved with `content_hash = SHA-256(ciphertext || iv)`. A hash alone is one-way and cannot be shown to the user later, so the ciphertext is stored alongside it.
+- **Devices:** one active device per user and server. `ENROLL_DEVICE` (password + new CSR) replaces the user's certificate; the old device is signed out (`LOGGED_IN_ELSEWHERE`) and later logins with its certificate fail with `DEVICE_REPLACED`.
 - **Offline users:** each recipient has a `message_recipients` row with `delivered_at = NULL` until the client ACKs. Pending rows are delivered at the next login.
 - **Framing:** each packet is `[4-byte length][JSON body]` on the TLS stream.

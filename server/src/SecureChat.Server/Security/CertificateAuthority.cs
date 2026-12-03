@@ -11,7 +11,7 @@ namespace SecureChat.Server.Security;
 /// The project's private CA. It is created on first start and kept in the data directory:
 /// <list type="bullet">
 /// <item><c>ca.pfx</c>: CA certificate and private key. Keep this secret.</item>
-/// <item><c>ca.crt</c>: CA certificate only (PEM). Ship this with every client as its trust anchor.</item>
+/// <item><c>ca.crt</c>: CA certificate only (PEM), the clients' trust anchor. The app bundles none: users import securechat-server.json or paste this file in the server settings.</item>
 /// <item><c>securechat-server.json</c>: the address, port and ca.crt together, for the app to import (see <see cref="ClientConfigFile"/>).</item>
 /// </list>
 /// A fresh TLS server certificate is issued from the CA on every start.

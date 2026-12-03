@@ -90,7 +90,7 @@ class ParsedCertificate {
       : (value as ASN1GeneralizedTime).dateTimeValue;
 }
 
-/// Checks certificates against the CA root bundled with the app (the client's trust anchor).
+/// Checks certificates against one server's CA certificate, imported in the server settings (the client's only trust anchor).
 class CertVerifier {
   CertVerifier(String caPem) : _ca = ParsedCertificate.fromPem(caPem);
 
