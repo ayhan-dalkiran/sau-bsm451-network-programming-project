@@ -26,7 +26,7 @@ group End-to-end encryption (on Alice's device)
   A -> A : K = random AES-256 key, iv = random nonce
   A -> A : C = AES-GCM-encrypt(K, iv, plaintext)
   loop for each member m (including Alice)
-    A -> A : wk_m = RSA-OAEP(m.publicKey, K)
+    A -> A : wk_m = RSA-OAEP(m.publicKey, K)\nfp_m = SHA-256(m's certificate)
   end
   A -> A : sig = RSA-PSS-sign(alice.privateKey,\ntype, groupId, C, iv, timestamp)
 end
@@ -35,7 +35,7 @@ note right of A
   Only the small key K is wrapped per member.
 end note
 
-A -> S : SEND_GROUP {msgId, groupId, C, iv,\nwrappedKeys: {m: wk_m}, sig, timestamp}
+A -> S : SEND_GROUP {msgId, groupId, C, iv,\nwrappedKeys: {m: wk_m},\ncertFingerprints: {m: fp_m},\nsig, timestamp}
 S -> DB : SELECT members WHERE group_id = ?
 
 alt Alice is not a member
@@ -43,6 +43,9 @@ alt Alice is not a member
 else wrappedKeys do not match current members
   S --> A : ERROR {MEMBERS_CHANGED}
   note right of A : client fetches the member list\nagain and re-encrypts
+else a fingerprint is not that member's current certificate\n(the member moved to a new device after step 8)
+  S --> A : ERROR {CERT_CHANGED}
+  note right of A : same: fetch the members with their\ncurrent certificates, re-encrypt, send once more
 else sig does not verify with Alice's stored certificate
   S --> A : ERROR {BAD_SIGNATURE}
 else valid
@@ -52,7 +55,7 @@ else valid
   loop for each member m != Alice
     alt m is online
       S -> M : DELIVER {msgId, from: alice, groupId,\nC, iv, wk_m, sig, timestamp, h}
-      M -> M : verify hash + sig, unwrap K, decrypt\n("unreadable" placeholder if a check fails)
+      M -> M : verify hash + sig, unwrap K, decrypt\n(as in 03: refetch a cached sender\ncertificate once if sig fails;\n"unreadable" placeholder on failure)
       M -> S : ACK {msgId}
       S -> DB : UPDATE delivered_at = now()\nWHERE message = msgId AND recipient = m
       S -> DB : if it was the last pending recipient:\nNULL content and wrapped keys, keep content_hash

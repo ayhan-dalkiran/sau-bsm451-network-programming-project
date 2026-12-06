@@ -1,6 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
 
-import 'package:pointycastle/export.dart' show RSAPrivateKey, RSAPublicKey;
+import 'package:pointycastle/export.dart' show RSAPrivateKey;
 import 'package:uuid/uuid.dart';
 
 import '../core/crypto/cert_verifier.dart';
@@ -52,10 +53,10 @@ class ChatClient {
   static const _uuid = Uuid();
 
   final _statusController = StreamController<ConnectionStatus>.broadcast();
-  final _onlineController = StreamController<Set<String>>.broadcast();
   final _eventController = StreamController<ClientEvent>.broadcast();
 
-  /// Verified certificates by username, with the PEM they came from.
+  /// Verified certificates by username, with the PEM they came from. An entry goes stale when its owner moves
+  /// to a new device: [_verifySender] and [_transmit] notice that and fetch the certificate again.
   final _certs = <String, ({String pem, ParsedCertificate cert})>{};
 
   ChatConnection? _conn;
@@ -65,14 +66,11 @@ class ChatClient {
   String? _password;
   LocalDb? _db;
   var _status = ConnectionStatus.offline;
-  var _online = <String>{};
   var _inbox = Future<void>.value();
   var _stopping = false;
 
   ConnectionStatus get status => _status;
   Stream<ConnectionStatus> get statusChanges => _statusController.stream;
-  Set<String> get onlineUsers => _online;
-  Stream<Set<String>> get onlineChanges => _onlineController.stream;
   Stream<ClientEvent> get events => _eventController.stream;
 
   String get username => _identity!.username;
@@ -144,7 +142,6 @@ class ChatClient {
     await _db?.close();
     _db = null;
     _certs.clear();
-    _online = {};
     _password = null;
     _setStatus(ConnectionStatus.offline);
   }
@@ -158,9 +155,7 @@ class ChatClient {
     await _pushSub?.cancel();
     _pushSub = conn.pushes.listen(_onPush);
     try {
-      final reply = await conn.request(PacketType.login, {'username': identity.username, 'password': _password});
-      _online = (reply.payload['onlineUsers'] as List).cast<String>().toSet();
-      _onlineController.add(_online);
+      await conn.request(PacketType.login, {'username': identity.username, 'password': _password});
     } catch (_) {
       await conn.close();
       rethrow;
@@ -211,14 +206,6 @@ class ChatClient {
 
   void _onPush(Packet packet) {
     switch (packet.type) {
-      case PacketType.presence:
-        final user = packet.payload['username'] as String;
-        // The user may have moved to a new device and key; fetch their certificate again when needed.
-        if (user != username) _certs.remove(user);
-        _online = packet.payload['online'] == true
-            ? {..._online, user}
-            : _online.where((u) => u != user).toSet();
-        _onlineController.add(_online);
       case PacketType.deliver:
         // One at a time and in order: each message may need a certificate lookup first.
         final message = DeliverMessage.fromJson(packet.payload);
@@ -247,9 +234,8 @@ class ChatClient {
       if (MessageSigning.contentHash(m.ciphertext, m.iv) != m.contentHash) {
         throw const CertificateException('Content hash mismatch.');
       }
-      final sender = await _certFor(m.from);
       final signedData = MessageSigning.buildSignedData(m.type, m.target, m.ciphertext, m.iv, m.timestamp);
-      if (!MessageSigning.verify(sender.publicKey, signedData, m.signature)) {
+      if (!await _verifySender(m.from, signedData, m.signature)) {
         throw const CertificateException('Bad signature.');
       }
       body = MessageCrypto.decrypt(_privateKey!, m.wrappedKey, m.ciphertext, m.iv);
@@ -295,6 +281,16 @@ class ChatClient {
     }
   }
 
+  /// Checks [signature] with [user]'s certificate. When a cached certificate does not verify it, [user] may
+  /// have moved to a new device since it was cached, so the certificate is fetched once more and tried again.
+  Future<bool> _verifySender(String user, Uint8List signedData, Uint8List signature) async {
+    final wasCached = _certs.containsKey(user);
+    if (MessageSigning.verify((await _certFor(user)).publicKey, signedData, signature)) return true;
+    if (!wasCached || user == username) return false;
+    _certs.remove(user);
+    return MessageSigning.verify((await _certFor(user)).publicKey, signedData, signature);
+  }
+
   // ---- Directory ----
 
   Future<ParsedCertificate> _certFor(String user) async {
@@ -314,9 +310,10 @@ class ChatClient {
     return cert;
   }
 
-  /// Verifies certificates the server sent with a member or online list.
-  Map<String, RSAPublicKey> _publicKeys(List<UserCertificate> users) => {
-        for (final u in users) u.username: _trust(u.username, u.certificatePem).publicKey,
+  /// Verifies the certificates the server sent with a member list.
+  Map<String, ParsedCertificate> _verified(Object? users) => {
+        for (final u in (users as List).cast<Map<String, dynamic>>().map(UserCertificate.fromJson))
+          u.username: _trust(u.username, u.certificatePem),
       };
 
   /// Every registered username on the server, online or not, the caller included.
@@ -385,45 +382,55 @@ class ChatClient {
     }
   }
 
+  /// The server rejects keys that no longer fit the recipients: MEMBERS_CHANGED when someone joined or left
+  /// the group, CERT_CHANGED when someone moved to a new device after we cached their certificate. Either way
+  /// the certificates are fetched again and the message is encrypted once more, once.
   Future<void> _transmit(StoredMessage m) async {
+    for (var attempt = 0;; attempt++) {
+      try {
+        await _transmitOnce(m);
+        return;
+      } on ServerError catch (e) {
+        if (attempt > 0 || (e.code != ErrorCodes.certChanged && e.code != ErrorCodes.membersChanged)) rethrow;
+        if (e.code == ErrorCodes.certChanged) _certs.removeWhere((user, _) => user != username);
+      }
+    }
+  }
+
+  Future<void> _transmitOnce(StoredMessage m) async {
     final chat = (await _db!.chat(m.chatId))!;
-    final mine = _certs[username]!.cert.publicKey;
+    final mine = _certs[username]!.cert;
 
     switch (chat.kind) {
       case ChatKind.direct:
         final peer = m.chatId.substring(2);
-        final recipients = {username: mine, peer: (await _certFor(peer)).publicKey};
+        final recipients = {username: mine, peer: await _certFor(peer)};
         await _encryptAndSend(PacketType.sendDirect, MessageType.direct, peer, m, recipients);
       case ChatKind.group:
         final groupId = m.chatId.substring(2);
-        for (var attempt = 0;; attempt++) {
-          final members = await _conn!.request(PacketType.getGroupMembers, {'groupId': int.parse(groupId)});
-          final recipients = _publicKeys((members.payload['members'] as List)
-              .cast<Map<String, dynamic>>()
-              .map(UserCertificate.fromJson)
-              .toList());
+        final members = await _conn!.request(PacketType.getGroupMembers, {'groupId': int.parse(groupId)});
+        await _encryptAndSend(PacketType.sendGroup, MessageType.group, groupId, m, _verified(members.payload['members']));
+      case ChatKind.broadcast:
+        // Encrypted for every registered user; the server keeps only those connected now (docs/uml/05).
+        // A certificate that does not verify, such as an expired one, belongs to someone who cannot log in,
+        // so that user is left out instead of failing the whole broadcast.
+        final reply = await _conn!.request(PacketType.getCerts);
+        final recipients = <String, ParsedCertificate>{};
+        for (final u in (reply.payload['users'] as List).cast<Map<String, dynamic>>().map(UserCertificate.fromJson)) {
           try {
-            await _encryptAndSend(PacketType.sendGroup, MessageType.group, groupId, m, recipients);
-            return;
-          } on ServerError catch (e) {
-            // Someone joined between the member lookup and the send; fetch the members again once.
-            if (e.code != ErrorCodes.membersChanged || attempt > 0) rethrow;
+            recipients[u.username] = _trust(u.username, u.certificatePem);
+          } on CertificateException {
+            // Not a recipient.
           }
         }
-      case ChatKind.broadcast:
-        final online = await _conn!.request(PacketType.getOnlineUsers);
-        final recipients = _publicKeys((online.payload['users'] as List)
-            .cast<Map<String, dynamic>>()
-            .map(UserCertificate.fromJson)
-            .toList());
         recipients[username] = mine;
         await _encryptAndSend(PacketType.sendBroadcast, MessageType.broadcast, '*', m, recipients);
     }
   }
 
   Future<void> _encryptAndSend(PacketType packetType, MessageType type, String target, StoredMessage m,
-      Map<String, RSAPublicKey> recipients) async {
-    final encrypted = MessageCrypto.encrypt(m.body, recipients);
+      Map<String, ParsedCertificate> recipients) async {
+    final encrypted = MessageCrypto.encrypt(m.body, recipients.map((user, cert) => MapEntry(user, cert.publicKey)));
     final signature = MessageSigning.sign(
       _privateKey!,
       MessageSigning.buildSignedData(type, target, encrypted.ciphertext, encrypted.iv, m.ts),
@@ -436,6 +443,7 @@ class ChatClient {
         ciphertext: encrypted.ciphertext,
         iv: encrypted.iv,
         wrappedKeys: encrypted.wrappedKeys,
+        certFingerprints: recipients.map((user, cert) => MapEntry(user, cert.fingerprint)),
         signature: signature,
         timestamp: m.ts,
       ).toJson(),

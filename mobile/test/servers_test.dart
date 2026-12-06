@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:securechat_mobile/state/remember_store.dart';
 import 'package:securechat_mobile/state/servers.dart';
 import 'package:securechat_mobile/state/settings.dart';
-import 'package:securechat_mobile/ui/screens/new_chat_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Future<ProviderContainer> containerWith(Map<String, Object> prefs) async {
@@ -96,9 +95,5 @@ void main() {
       expect(await RememberStore(scope: 'srv2').load(), isNull);
       expect(await RememberStore(scope: 'srv1').load(), isNotNull);
     });
-  });
-
-  test('sortUsers puts online users first, each part alphabetically', () {
-    expect(sortUsers(['dan', 'ali', 'cem', 'bora'], {'dan', 'bora'}), ['bora', 'dan', 'ali', 'cem']);
   });
 }

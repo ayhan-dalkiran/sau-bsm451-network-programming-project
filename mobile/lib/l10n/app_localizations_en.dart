@@ -130,9 +130,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reconnecting => 'Reconnecting…';
 
   @override
-  String get online => 'online';
-
-  @override
   String get noChats => 'No chats yet. Tap the button to start one.';
 
   @override
@@ -226,6 +223,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errUsernameTaken => 'This username is already taken.';
+
+  @override
+  String get errServerFull =>
+      'This server is full: it already has the maximum of 256 users.';
 
   @override
   String get errUserNotFound => 'This user does not exist.';

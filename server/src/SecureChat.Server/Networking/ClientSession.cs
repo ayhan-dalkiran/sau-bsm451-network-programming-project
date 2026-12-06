@@ -13,7 +13,7 @@ namespace SecureChat.Server.Networking;
 
 /// <summary>
 /// One connected client: TLS handshake, then a loop that reads packets and answers them in order.
-/// Other sessions may push packets (DELIVER, PRESENCE) concurrently through <see cref="SendAsync"/>.
+/// Other sessions may push packets (DELIVER) concurrently through <see cref="SendAsync"/>.
 /// </summary>
 public sealed class ClientSession(
     TcpClient tcp,
@@ -224,8 +224,8 @@ public sealed class ClientSession(
                     await SendAsync(Packet.Create(PacketType.Members, members, id));
                     break;
 
-                case PacketType.GetOnlineUsers:
-                    await SendAsync(Packet.Create(PacketType.OnlineUsers, await directory.GetOnlineUsersAsync(ct), id));
+                case PacketType.GetCerts:
+                    await SendAsync(Packet.Create(PacketType.Certs, await directory.GetCertificatesAsync(ct), id));
                     break;
 
                 case PacketType.GetUsers:
@@ -300,9 +300,7 @@ public sealed class ClientSession(
         }
         logger.LogInformation("{Remote} logged in as {User}", _remote, Username);
 
-        var others = registry.OnlineUsers().Where(u => u != Username).ToList();
-        await SendAsync(Packet.Create(PacketType.LoginOk, new LoginOkResponse(others), requestId));
-        await registry.BroadcastAsync(Packet.Create(PacketType.Presence, new PresenceNotice(Username, true)), Username);
+        await SendAsync(Packet.Create(PacketType.LoginOk, new LoginOkResponse(), requestId));
         await router.DeliverPendingAsync(this, ct);
     }
 
@@ -338,7 +336,6 @@ public sealed class ClientSession(
             {
                 logger.LogWarning(ex, "Could not update last_seen_at for {User}", Username);
             }
-            await registry.BroadcastAsync(Packet.Create(PacketType.Presence, new PresenceNotice(Username, false)), Username);
         }
         else
         {

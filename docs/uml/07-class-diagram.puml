@@ -12,10 +12,10 @@ package "protocol (SecureChat.Protocol in C#, lib/core in Dart)" as protocol {
     LOGIN
     LOGOUT
     GET_CERT
+    GET_CERTS
     CREATE_GROUP
     GET_GROUPS
     GET_GROUP_MEMBERS
-    GET_ONLINE_USERS
     GET_USERS
     SEND_DIRECT
     SEND_GROUP
@@ -26,17 +26,16 @@ package "protocol (SecureChat.Protocol in C#, lib/core in Dart)" as protocol {
     DEVICE_ENROLLED
     LOGIN_OK
     CERT
+    CERTS
     GROUP_CREATED
     GROUPS
     MEMBERS
-    ONLINE_USERS
     USERS
     SENT
     ERROR
     .. server -> client pushes ..
     DELIVER
     PENDING
-    PRESENCE
   }
 
   enum MessageType {
@@ -57,12 +56,23 @@ package "protocol (SecureChat.Protocol in C#, lib/core in Dart)" as protocol {
     +ciphertext : byte[]
     +iv : byte[]
     +wrappedKeys : Map<String, byte[]>
+    +certFingerprints : Map<String, String>
     +signature : byte[]
     +timestamp : long
   }
   note bottom of SendMessageRequest
     target: username, group id or "*".
     wrappedKeys includes the sender.
+    certFingerprints has the same keys:
+    the certificate each key was made for.
+  end note
+
+  class CertificateFingerprint <<static>> {
+    +compute(certificatePem) : String
+  }
+  note bottom of CertificateFingerprint
+    SHA-256 of the DER bytes, lowercase hex.
+    Dart: ParsedCertificate.fingerprint.
   end note
 
   class DeliverMessage {
@@ -109,9 +119,11 @@ package "protocol (SecureChat.Protocol in C#, lib/core in Dart)" as protocol {
   class ErrorCodes <<static>> {
     BAD_REQUEST, NOT_AUTHENTICATED,
     ALREADY_AUTHENTICATED, USERNAME_TAKEN,
+    SERVER_FULL,
     INVALID_CSR, AUTH_FAILED, USER_NOT_FOUND,
     GROUP_NOT_FOUND, NOT_A_MEMBER, KEYS_MISMATCH,
-    MEMBERS_CHANGED, BAD_SIGNATURE, DUPLICATE_ID,
+    MEMBERS_CHANGED, CERT_CHANGED,
+    BAD_SIGNATURE, DUPLICATE_ID,
     LOGGED_IN_ELSEWHERE, DEVICE_REPLACED,
     INTERNAL_ERROR
   }
@@ -129,7 +141,6 @@ package "client (Flutter, mobile/lib)" as client {
     +scope : String
     +status : ConnectionStatus
     +statusChanges : Stream<ConnectionStatus>
-    +onlineChanges : Stream<Set<String>>
     +events : Stream<ClientEvent>
     +register(username, password)
     +enrollDevice(username, password)
@@ -143,13 +154,17 @@ package "client (Flutter, mobile/lib)" as client {
     +resend(message : StoredMessage)
     -onPush(packet : Packet)
     -handleDeliver(m : DeliverMessage)
+    -verifySender(user, signedData, signature) : bool
+    -transmit(m : StoredMessage)
     -onConnectionLost()
   }
   note right of ChatClient
     One per server the user is signed in to.
     Reconnects with backoff; stops on
     AUTH_FAILED, DEVICE_REPLACED or
-    LOGGED_IN_ELSEWHERE.
+    LOGGED_IN_ELSEWHERE. Caches other users'
+    certificates; refetches one after
+    CERT_CHANGED or a failed signature.
   end note
 
   class ChatConnection {
@@ -280,8 +295,7 @@ package "server (SecureChat.Server)" as server {
     +Add(username, session) : ClientSession?
     +Remove(username, session) : bool
     +Get(username) : ClientSession?
-    +OnlineUsers() : List<String>
-    +BroadcastAsync(packet, exceptUsername)
+    +IsOnline(username) : bool
   }
   note bottom of SessionRegistry
     One session per user. Add returns the
@@ -301,7 +315,7 @@ package "server (SecureChat.Server)" as server {
     +CreateGroupAsync(owner, request) : long
     +GetGroupsAsync(username) : GroupsResponse
     +GetGroupMembersAsync(username, groupId) : MembersResponse
-    +GetOnlineUsersAsync() : OnlineUsersResponse
+    +GetCertificatesAsync() : CertsResponse
     +GetUsersAsync() : UsersResponse
   }
 
@@ -313,8 +327,10 @@ package "server (SecureChat.Server)" as server {
     +PurgeDeliveredAsync(db, messageId?)
   }
   note bottom of MessageRouter
-    StoreAsync checks recipients, wrapped keys
-    and the sender's signature before saving.
+    StoreAsync checks recipients, wrapped keys,
+    certificate fingerprints and the sender's
+    signature before saving. A broadcast keeps
+    only the key owners online now.
   end note
 
   class CertificateAuthority {
@@ -375,7 +391,6 @@ package "server (SecureChat.Server)" as server {
   AuthService --> PasswordHasher
   AuthService --> ChatDbContext
   DirectoryService --> ChatDbContext
-  DirectoryService --> SessionRegistry
   MessageRouter --> ChatDbContext
   MessageRouter --> SessionRegistry
 }
@@ -385,6 +400,8 @@ ClientSession ..> FrameCodec
 ChatClient ..> MessageCrypto
 ChatClient ..> MessageSigning
 MessageRouter ..> MessageSigning
+MessageRouter ..> CertificateFingerprint
+ChatClient ..> CertificateFingerprint
 ChatClient ..> SendMessageRequest
 ChatClient ..> DeliverMessage
 MessageRouter ..> SendMessageRequest

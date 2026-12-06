@@ -16,7 +16,13 @@ public static partial class Validation
     public const int MaxPasswordLength = 128;
     public const int MaxGroupNameLength = 64;
     public const int MaxGroupMembers = 50;
-    public const int MaxRecipients = 200;
+
+    /// <summary>
+    /// Registered users per server. A broadcast carries a wrapped key for every user, so this is also the
+    /// most keys one message may carry; at this size a broadcast still fits in one frame.
+    /// </summary>
+    public const int MaxUsers = 256;
+    public const int MaxRecipients = MaxUsers;
     public const int MaxCiphertextBytes = 256 * 1024;
     public const int MaxWrappedKeyBytes = 1024;
     public const int MaxSignatureBytes = 1024;

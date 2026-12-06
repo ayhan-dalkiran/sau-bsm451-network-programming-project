@@ -83,7 +83,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final l = AppLocalizations.of(context);
     final colors = context.chatColors;
     final chat = ref.watch(chatsProvider).value?.where((c) => c.id == widget.chatId).firstOrNull;
-    final online = ref.watch(onlineProvider).value ?? const <String>{};
     final messages = ref.watch(messagesProvider(widget.chatId)).value ?? const <StoredMessage>[];
 
     // New messages arrive while the chat is open; they count as read.
@@ -92,7 +91,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final isBroadcast = chat?.kind == ChatKind.broadcast;
     final title = isBroadcast ? l.broadcastTitle : (chat?.title ?? '');
     final subtitle = switch (chat?.kind) {
-      ChatKind.direct => online.contains(chat!.title) ? l.online : null,
+      ChatKind.direct => null,
       ChatKind.group => chat!.members.isEmpty ? null : chat.members.join(', '),
       ChatKind.broadcast => l.broadcastSubtitle,
       null => null,

@@ -10,50 +10,60 @@ database "Database" as DB
 participant "Online\nClients" as O
 
 Alice -> A : write message to everyone
-A -> S : GET_ONLINE_USERS
-S -> S : SessionRegistry.snapshot()
-S -> DB : SELECT cert_pem WHERE username IN (...)
-S --> A : ONLINE_USERS [{username, certPem}, ...]
-A -> A : verify every certificate
+A -> S : GET_CERTS
+S -> DB : SELECT username, cert_pem FROM users
+S --> A : CERTS [{username, certPem}, ...]\n(every registered user, online or not)
+A -> A : verify every certificate;\nleave out any that fails (e.g. expired)
 
 group End-to-end encryption (on Alice's device)
   A -> A : K = random AES-256 key, iv = random nonce
   A -> A : C = AES-GCM-encrypt(K, iv, plaintext)
-  loop for each online user u (including Alice)
-    A -> A : wk_u = RSA-OAEP(u.publicKey, K)
+  loop for each registered user u (including Alice)
+    A -> A : wk_u = RSA-OAEP(u.publicKey, K)\nfp_u = SHA-256(u's certificate)
   end
   A -> A : sig = RSA-PSS-sign(alice.privateKey,\ntype, "*", C, iv, timestamp)
 end
+note right of A
+  Alice never learns who is online:
+  she encrypts for everyone and the
+  server decides who receives it.
+end note
 
-A -> S : SEND_BROADCAST {msgId, C, iv,\nwrappedKeys: {u: wk_u}, sig, timestamp}
+A -> S : SEND_BROADCAST {msgId, C, iv,\nwrappedKeys: {u: wk_u},\ncertFingerprints: {u: fp_u},\nsig, timestamp}
+S -> S : recipients = Alice + key owners with a\nsession now (SessionRegistry);\nthe other keys are dropped, never stored
 
 alt no wrapped key for Alice herself
   S --> A : ERROR {KEYS_MISMATCH}
 else a key owner is not a registered user
   S --> A : ERROR {USER_NOT_FOUND}
+else a recipient's fingerprint is not their current certificate\n(they moved to a new device after step 4)
+  S --> A : ERROR {CERT_CHANGED}
+  note right of A : client fetches GET_CERTS again,\nre-encrypts and sends once more
 else sig does not verify with Alice's stored certificate
   S --> A : ERROR {BAD_SIGNATURE}
 else valid
   S -> S : h = SHA-256(C || iv)
-  S -> DB : INSERT messages {type: BROADCAST, C, iv, sig, h}\nINSERT message_recipients per user in wrappedKeys
+  S -> DB : INSERT messages {type: BROADCAST, C, iv, sig, h}\nINSERT message_recipients per recipient only
   S --> A : SENT {msgId}
 
   loop for each recipient u != Alice
     alt u is still online
       S -> O : DELIVER {msgId, from: alice, C, iv,\nwk_u, sig, timestamp, h}
-      O -> O : verify hash + sig, unwrap K, decrypt\n("unreadable" placeholder if a check fails)
+      O -> O : verify hash + sig, unwrap K, decrypt\n(as in 03: refetch a cached sender\ncertificate once if sig fails;\n"unreadable" placeholder on failure)
       O -> S : ACK {msgId}
       S -> DB : UPDATE delivered_at = now()
       S -> DB : if it was the last pending recipient:\nNULL content and wrapped keys, keep content_hash
-    else u disconnected after step 4
+    else u disconnected after step 11
       S -> S : keep pending (see 06)
     end
   end
 end
 
 note over A, O
-  Users who log in after the broadcast was sent have no wrapped key,
-  so they cannot read it. This matches "all users connected to the server".
+  Users who were offline when the broadcast arrived have no stored key, so they
+  cannot read it later. This matches "all users connected to the server".
+  The rule is enforced by the server, which drops their keys: the sender's client
+  cannot tell who was online, and only the server knows.
 end note
 
 @enduml

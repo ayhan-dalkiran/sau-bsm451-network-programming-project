@@ -8,10 +8,10 @@ enum PacketType {
   login('LOGIN'),
   logout('LOGOUT'),
   getCert('GET_CERT'),
+  getCerts('GET_CERTS'),
   createGroup('CREATE_GROUP'),
   getGroups('GET_GROUPS'),
   getGroupMembers('GET_GROUP_MEMBERS'),
-  getOnlineUsers('GET_ONLINE_USERS'),
   getUsers('GET_USERS'),
   sendDirect('SEND_DIRECT'),
   sendGroup('SEND_GROUP'),
@@ -23,18 +23,17 @@ enum PacketType {
   deviceEnrolled('DEVICE_ENROLLED'),
   loginOk('LOGIN_OK'),
   cert('CERT'),
+  certs('CERTS'),
   groupCreated('GROUP_CREATED'),
   groups('GROUPS'),
   members('MEMBERS'),
-  onlineUsers('ONLINE_USERS'),
   users('USERS'),
   sent('SENT'),
   error('ERROR'),
 
   // Server -> client pushes (no requestId)
   deliver('DELIVER'),
-  pending('PENDING'),
-  presence('PRESENCE');
+  pending('PENDING');
 
   const PacketType(this.wire);
   final String wire;

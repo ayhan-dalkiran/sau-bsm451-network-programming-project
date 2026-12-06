@@ -16,7 +16,7 @@ opt Bob's certificate not in local cache
   A -> S : GET_CERT {username: bob}
   S -> DB : SELECT cert_pem WHERE username = bob
   S --> A : CERT {bob, certPem}
-  A -> A : verify chain to CA root,\nCN == "bob", not expired
+  A -> A : verify chain to CA root,\nCN == "bob", not expired;\ncache it
 end
 
 group End-to-end encryption (on Alice's device)
@@ -24,9 +24,10 @@ group End-to-end encryption (on Alice's device)
   A -> A : C = AES-GCM-encrypt(K, iv, plaintext)
   A -> A : wk_bob = RSA-OAEP(bob.publicKey, K)\nwk_alice = RSA-OAEP(alice.publicKey, K)
   A -> A : sig = RSA-PSS-sign(alice.privateKey,\ntype, target, C, iv, timestamp)
+  A -> A : fp_u = SHA-256(DER of u's certificate)\nfor bob and alice
 end
 
-A -> S : SEND_DIRECT {msgId, to: bob, C, iv,\nwrappedKeys: {bob, alice}, sig, timestamp}
+A -> S : SEND_DIRECT {msgId, to: bob, C, iv,\nwrappedKeys: {bob, alice},\ncertFingerprints: {bob: fp_bob, alice: fp_alice},\nsig, timestamp}
 note right of S
   The server only sees ciphertext.
   It never has K or the plaintext.
@@ -42,6 +43,16 @@ else Bob does not exist
   S --> A : ERROR {USER_NOT_FOUND}
 else wrappedKeys are not exactly {alice, bob}
   S --> A : ERROR {KEYS_MISMATCH}
+else a fingerprint is not that user's current certificate\n(Bob moved to a new device after Alice cached his)
+  S --> A : ERROR {CERT_CHANGED}
+  A -> A : drop cached certificates
+  note right of A
+    Alice's client fetches Bob's certificate
+    again (GET_CERT), re-encrypts and sends
+    once more with the same msgId. Nothing
+    was stored, so the new device never gets
+    a message it cannot open.
+  end note
 else sig does not verify with Alice's stored certificate
   S --> A : ERROR {BAD_SIGNATURE}
 else valid
@@ -52,7 +63,13 @@ else valid
   alt Bob is online
     S -> B : DELIVER {msgId, from: alice, C, iv,\nwk_bob, sig, timestamp, h}
     B -> B : check SHA-256(C || iv) == h
-    B -> B : verify Alice's certificate and sig
+    B -> B : verify sig with Alice's certificate\n(cached, or fetched with GET_CERT and verified)
+    opt sig fails with a cached certificate
+      note right of B : Alice may have moved to a new device
+      B -> S : GET_CERT {username: alice}
+      S --> B : CERT {alice, certPem}
+      B -> B : verify certificate, check sig again
+    end
     B -> B : K = RSA-OAEP-decrypt(bob.privateKey, wk_bob)
     B -> B : plaintext = AES-GCM-decrypt(K, iv, C)
     alt every check passed

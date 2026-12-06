@@ -32,6 +32,7 @@ class ParsedCertificate {
     required this.publicKey,
     required this.tbsBytes,
     required this.signature,
+    required this.fingerprint,
   });
 
   final String? commonName;
@@ -40,6 +41,10 @@ class ParsedCertificate {
   final RSAPublicKey publicKey;
   final Uint8List tbsBytes;
   final Uint8List signature;
+
+  /// SHA-256 of the DER encoding as lowercase hex (CertificateFingerprint.cs). Changes when the owner
+  /// moves to a new device.
+  final String fingerprint;
 
   static const _commonNameOid = '2.5.4.3';
 
@@ -66,6 +71,7 @@ class ParsedCertificate {
         tbsBytes: tbs.encodedBytes,
         // The first content byte of a BIT STRING counts unused bits and is always 0 for signatures.
         signature: Uint8List.sublistView(signatureBits.valueBytes(), 1),
+        fingerprint: SHA256Digest().process(der).map((b) => b.toRadixString(16).padLeft(2, '0')).join(),
       );
     } on CertificateException {
       rethrow;

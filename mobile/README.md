@@ -8,7 +8,7 @@ Flutter Android client for the [SecureChat server](../server). It implements the
 - **Key storage:** the private key never leaves the device. It is encrypted with a key derived from the password (PBKDF2-HMAC-SHA256, 100 000 rounds, then AES-256-GCM) and kept in Android secure storage.
 - **History:** stored in a local SQLite database per server and user. The server has no history request, so a message read on one device is not shown on another.
 - **Several servers:** a Discord-style rail lists your servers; the menu button left of the title shows and hides it. Each keeps its own sign-in, keys and history, and stays connected while you look at another one.
-- **Interface:** chat list, direct chats, groups, an "Everyone" broadcast channel, online dots, unread badges, sent ticks, Turkish and English, light, dark and system themes.
+- **Interface:** chat list, direct chats, groups, an "Everyone" broadcast channel, unread badges, sent ticks, Turkish and English, light, dark and system themes.
 
 ## Layout
 
@@ -86,13 +86,13 @@ A new server's address starts as `10.0.2.2:9000`. Long-press a server in the ser
 
 ## Using it
 
-1. **Create account** on the sign-in screen. Key generation takes a few seconds.
-2. Start a chat with the button at the bottom right: pick anyone from the user list (online users first) or type to search.
+1. **Create account** on the sign-in screen. Key generation takes a few seconds. A server takes at most 256 accounts.
+2. Start a chat with the button at the bottom right: pick anyone from the user list or type to search.
 3. **New group** is in the top-right menu and on the new chat screen. Groups others add you to appear after sign-in or with their first message.
 4. **Everyone** sends one message to all users who are online at that moment.
 5. A message the server did not accept shows a red mark. Tap it to send again.
 
-An account is signed in on one device at a time. Signing in on a device without the account's key asks to move the account there: the app creates a new key, the server replaces the account's certificate, and the old device is signed out (it can move the account back the same way). Chat history stays on the old device, and messages that were still waiting for it arrive on the new one as unreadable.
+An account is signed in on one device at a time. Signing in on a device without the account's key asks to move the account there: the app creates a new key, the server replaces the account's certificate, and the old device is signed out (it can move the account back the same way). Chat history stays on the old device, and messages that were still waiting for it arrive on the new one as unreadable. Other users' apps are not told about the move: the server refuses a message encrypted for the old key (`CERT_CHANGED`), and the app fetches the new certificate and sends it again by itself.
 
 ## Tests
 

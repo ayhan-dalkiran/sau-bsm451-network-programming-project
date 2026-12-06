@@ -158,6 +158,69 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
     }
 
     [Fact]
+    public async Task DirectMessage_ForAReplacedCertificate_IsRejectedUntilResentForTheNewOne()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var oldPhone = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+
+        // Alice still has the certificate of Bob's old phone, as a client with a cache would.
+        var staleBob = oldPhone.PublicCertificate;
+        await using var newPhone = await EnrollDeviceAsync(server, oldPhone.Username, oldPhone.Password);
+        await newPhone.LoginAsync();
+
+        var stale = alice.BuildMessage(MessageType.Direct, newPhone.Username, "old key", [alice.PublicCertificate, staleBob]);
+        var rejected = await alice.RequestAsync(PacketType.SendDirect, stale);
+        AssertError(ErrorCodes.CertChanged, rejected);
+        Assert.Contains(newPhone.Username, rejected.Read<ErrorResponse>().Message);
+
+        await using (var db = await server.CreateDbContextAsync())
+        {
+            Assert.False(await db.Messages.AnyAsync(m => m.Id == stale.MessageId));
+        }
+
+        // After fetching the certificate again, the same message id goes through and the new phone can read it.
+        var fresh = (await alice.RequestAsync(PacketType.GetCert, new GetCertRequest(newPhone.Username))).Read<CertResponse>();
+        var retry = alice.BuildMessage(MessageType.Direct, newPhone.Username, "new key",
+            [alice.PublicCertificate, new UserCertificate(fresh.Username, fresh.CertificatePem)]) with { MessageId = stale.MessageId };
+        AssertType(PacketType.Sent, await alice.RequestAsync(PacketType.SendDirect, retry));
+
+        var delivered = (await newPhone.WaitForAsync(PacketType.Deliver)).Read<DeliverMessage>();
+        Assert.Equal("new key", newPhone.Open(delivered, alice.PublicCertificate));
+    }
+
+    [Fact]
+    public async Task GroupMessage_ForAReplacedCertificate_IsRejected()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var oldPhone = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+        long groupId = (await alice.RequestAsync(PacketType.CreateGroup, new CreateGroupRequest("team", [oldPhone.Username])))
+            .Read<GroupCreatedResponse>().GroupId;
+
+        await using var newPhone = await EnrollDeviceAsync(server, oldPhone.Username, oldPhone.Password);
+
+        var stale = alice.BuildMessage(MessageType.Group, groupId.ToString(), "old key", [alice.PublicCertificate, oldPhone.PublicCertificate]);
+        AssertError(ErrorCodes.CertChanged, await alice.RequestAsync(PacketType.SendGroup, stale));
+    }
+
+    [Fact]
+    public async Task Message_WhoseFingerprintsDoNotMatchItsKeys_IsRejected()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+
+        var message = alice.BuildMessage(MessageType.Direct, bob.Username, "hi", [alice.PublicCertificate, bob.PublicCertificate]);
+        var missingBob = message with
+        {
+            CertFingerprints = message.CertFingerprints.Where(f => f.Key == alice.Username).ToDictionary(),
+        };
+
+        AssertError(ErrorCodes.BadRequest, await alice.RequestAsync(PacketType.SendDirect, missingBob));
+    }
+
+    [Fact]
     public async Task GetUsers_ListsOfflineUsersToo()
     {
         await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
@@ -351,24 +414,28 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
     // 05 - Broadcast
 
     [Fact]
-    public async Task Broadcast_ReachesAllOnlineUsers()
+    public async Task Broadcast_ForEveryone_ReachesOnlyTheUsersOnlineNow()
     {
         await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
         await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
         await using var carol = await RegisterAsync(server, server.NewUsername("carol"));
+        await using var dave = await RegisterAsync(server, server.NewUsername("dave"));
         foreach (var c in new[] { alice, bob, carol })
         {
             await c.LoginAsync();
         }
 
-        var online = await alice.RequestAsync(PacketType.GetOnlineUsers, new { });
-        AssertType(PacketType.OnlineUsers, online);
-        var users = online.Read<OnlineUsersResponse>().Users;
-        Assert.Contains(users, u => u.Username == bob.Username);
-        Assert.Contains(users, u => u.Username == carol.Username);
+        // GET_CERTS lists every registered user, online or not, so the sender cannot tell who is online.
+        var reply = await alice.RequestAsync(PacketType.GetCerts, new { });
+        AssertType(PacketType.Certs, reply);
+        var listed = reply.Read<CertsResponse>().Users.Select(u => u.Username).ToList();
+        Assert.Contains(dave.Username, listed);
+        Assert.Contains(bob.Username, listed);
 
+        // The fixture's database also holds other tests' users; encrypt for this test's four.
         const string text = "Herkese merhaba!";
-        var message = alice.BuildMessage(MessageType.Broadcast, "*", text, users);
+        var message = alice.BuildMessage(MessageType.Broadcast, "*", text,
+            [alice.PublicCertificate, bob.PublicCertificate, carol.PublicCertificate, dave.PublicCertificate]);
         AssertType(PacketType.Sent, await alice.RequestAsync(PacketType.SendBroadcast, message));
 
         foreach (var member in new[] { bob, carol })
@@ -377,6 +444,35 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
             Assert.Equal(MessageType.Broadcast, delivered.Type);
             Assert.Equal(text, member.Open(delivered, alice.PublicCertificate));
         }
+
+        // Dave was offline: his key was dropped, so the message is not waiting for him.
+        await using (var db = await server.CreateDbContextAsync())
+        {
+            var recipients = await db.MessageRecipients
+                .Where(r => r.MessageId == message.MessageId)
+                .Select(r => r.Recipient.Username)
+                .ToListAsync();
+            Assert.Equal(new[] { alice.Username, bob.Username, carol.Username }.Order(), recipients.Order());
+        }
+        Assert.Equal(0, (await dave.LoginAsync()).Count);
+    }
+
+    [Fact]
+    public async Task Broadcast_IgnoresTheStaleCertificateOfAnOfflineUser()
+    {
+        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
+        await using var oldPhone = await RegisterAsync(server, server.NewUsername("bob"));
+        await alice.LoginAsync();
+        await using var newPhone = await EnrollDeviceAsync(server, oldPhone.Username, oldPhone.Password);
+
+        // Bob is offline, so the key for his old certificate is dropped instead of rejected.
+        var message = alice.BuildMessage(MessageType.Broadcast, "*", "hi", [alice.PublicCertificate, oldPhone.PublicCertificate]);
+        AssertType(PacketType.Sent, await alice.RequestAsync(PacketType.SendBroadcast, message));
+
+        // Once he is online, the same mistake is caught.
+        await newPhone.LoginAsync();
+        var stale = alice.BuildMessage(MessageType.Broadcast, "*", "hi again", [alice.PublicCertificate, oldPhone.PublicCertificate]);
+        AssertError(ErrorCodes.CertChanged, await alice.RequestAsync(PacketType.SendBroadcast, stale));
     }
 
     [Fact]
@@ -395,31 +491,6 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
         Assert.Null(stored.Iv);
         Assert.Null(stored.Signature);
         Assert.All(stored.Recipients, r => Assert.Null(r.WrappedKey));
-    }
-
-    [Fact]
-    public async Task Presence_IsAnnouncedOnLoginAndLogout()
-    {
-        await using var alice = await RegisterAsync(server, server.NewUsername("alice"));
-        await using var bob = await RegisterAsync(server, server.NewUsername("bob"));
-        await alice.LoginAsync();
-        await bob.LoginAsync();
-
-        await WaitForPresenceAsync(alice, bob.Username, online: true);
-        await bob.SendAsync(PacketType.Logout, new { });
-        await WaitForPresenceAsync(alice, bob.Username, online: false);
-    }
-
-    private static async Task WaitForPresenceAsync(TestClient client, string username, bool online)
-    {
-        while (true)
-        {
-            var notice = (await client.WaitForAsync(PacketType.Presence)).Read<PresenceNotice>();
-            if (notice.Username == username && notice.Online == online)
-            {
-                return;
-            }
-        }
     }
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)

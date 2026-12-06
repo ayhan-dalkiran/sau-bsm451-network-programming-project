@@ -7,7 +7,7 @@ namespace SecureChat.Protocol;
 /// The envelope for everything sent over the TLS stream.
 /// </summary>
 /// <example>{"type":"GET_CERT","payload":{"username":"bob"},"requestId":"7"}</example>
-/// <remarks>RequestId is omitted on server pushes (DELIVER, PRESENCE, PENDING) and on ACK/LOGOUT.</remarks>
+/// <remarks>RequestId is omitted on server pushes (DELIVER, PENDING) and on ACK/LOGOUT.</remarks>
 public sealed record Packet(PacketType Type, JsonElement Payload, string? RequestId = null)
 {
     public static Packet Create<T>(PacketType type, T payload, string? requestId = null) =>

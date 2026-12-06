@@ -6,7 +6,6 @@ import '../../state/providers.dart';
 import '../error_text.dart';
 import '../widgets/avatar.dart';
 import 'chat_screen.dart';
-import 'new_chat_screen.dart' show sortUsers;
 
 /// Name a group and tick its members in the list of every registered user, or add one by username.
 /// The creator is added by the server.
@@ -87,10 +86,9 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final me = ref.watch(sessionProvider)?.username;
-    final online = ref.watch(onlineProvider).value ?? const <String>{};
     final users = ref.watch(usersProvider);
     final query = _member.text.trim().toLowerCase();
-    final shown = sortUsers((users.value ?? const []).where((u) => u != me && u.contains(query)), online);
+    final shown = (users.value ?? const []).where((u) => u != me && u.contains(query));
 
     return Scaffold(
       appBar: AppBar(title: Text(l.newGroup)),
@@ -130,7 +128,7 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
           for (final u in shown)
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
-              secondary: Avatar(name: u, online: online.contains(u)),
+              secondary: Avatar(name: u),
               title: Text(u),
               value: _members.contains(u),
               onChanged: (checked) => checked == true

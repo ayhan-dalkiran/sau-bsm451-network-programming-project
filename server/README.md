@@ -15,7 +15,7 @@ C#/.NET 10 TCP server for the BSM-451 secure messaging project. It implements th
 src/SecureChat.Protocol/    Shared with clients: packet types, payloads, framing, signing, E2E crypto
 src/SecureChat.Server/
   Networking/               ChatServer (TCP accept loop), ClientSession (TLS + request handling), SessionRegistry
-  Services/                 AuthService, DirectoryService (certs, groups, online users), MessageRouter
+  Services/                 AuthService, DirectoryService (certs, groups, users), MessageRouter
   Security/                 CertificateAuthority, PasswordHasher (PBKDF2)
   Data/                     EF Core entities and ChatDbContext (tables match docs/uml/08-database-er.puml)
 tests/SecureChat.Server.Tests/  Integration tests over real TLS sockets, plus TestClient, a reference client
@@ -159,19 +159,19 @@ Every packet is a frame: a 4-byte big-endian length followed by a UTF-8 JSON bod
 {"type":"SEND_DIRECT","payload":{...},"requestId":"42"}
 ```
 
-Responses echo the request's `requestId`. Server pushes (`DELIVER`, `PENDING`, `PRESENCE`) have none. Byte arrays are base64. Payload shapes are in [Payloads.cs](src/SecureChat.Protocol/Payloads.cs).
+Responses echo the request's `requestId`. Server pushes (`DELIVER`, `PENDING`) have none. The server does not announce logins or logouts to other users. Byte arrays are base64. Payload shapes are in [Payloads.cs](src/SecureChat.Protocol/Payloads.cs).
 
 | Request | Response | Notes |
 |---|---|---|
-| `REGISTER {username, password, csrPem}` | `REGISTERED {certificatePem}` | Connect **without** a client certificate. CSR subject must be `CN=<username>`, RSA ≥ 2048. |
+| `REGISTER {username, password, csrPem}` | `REGISTERED {certificatePem}` | Connect **without** a client certificate. CSR subject must be `CN=<username>`, RSA ≥ 2048. A server holds at most 256 users; after that the answer is `ERROR {SERVER_FULL}`. |
 | `ENROLL_DEVICE {username, password, csrPem}` | `DEVICE_ENROLLED {certificatePem}` | Moves an existing account to a new device. Connect **without** a client certificate. The new certificate replaces the old one: the old device gets `ERROR {LOGGED_IN_ELSEWHERE}` if it is online, and `ERROR {DEVICE_REPLACED}` when it next tries to log in. |
-| `LOGIN {username, password}` | `LOGIN_OK {onlineUsers}`, then `PENDING {count}` and one `DELIVER` per pending message | The TLS client certificate must be the user's current one. |
+| `LOGIN {username, password}` | `LOGIN_OK {}`, then `PENDING {count}` and one `DELIVER` per pending message | The TLS client certificate must be the user's current one. |
 | `LOGOUT` | (connection closes) | |
 | `GET_CERT {username}` | `CERT {username, certificatePem}` | |
 | `CREATE_GROUP {name, members}` | `GROUP_CREATED {groupId}` | The creator is added automatically. |
 | `GET_GROUPS` | `GROUPS {groups}` | Groups the caller belongs to. |
 | `GET_GROUP_MEMBERS {groupId}` | `MEMBERS {groupId, members[{username, certificatePem}]}` | Members only. |
-| `GET_ONLINE_USERS` | `ONLINE_USERS {users[{username, certificatePem}]}` | |
+| `GET_CERTS` | `CERTS {users[{username, certificatePem}]}` | Every registered user, online or not: a broadcast is encrypted for all of them. |
 | `GET_USERS` | `USERS {users}` | Every registered username, online or not. |
 | `SEND_DIRECT` / `SEND_GROUP` / `SEND_BROADCAST` | `SENT {messageId}` | See below. |
 | `ACK {messageId}` | (none) | Marks the message delivered for the caller. |
@@ -180,15 +180,18 @@ Any request can instead get `ERROR {code, message}`. The codes are in `ErrorCode
 
 ### Sending a message
 
-The body is `{messageId, target, ciphertext, iv, wrappedKeys, signature, timestamp}`. [MessageCrypto](src/SecureChat.Protocol/MessageCrypto.cs) and [MessageSigning](src/SecureChat.Protocol/MessageSigning.cs) do this for C# clients:
+The body is `{messageId, target, ciphertext, iv, wrappedKeys, certFingerprints, signature, timestamp}`. [MessageCrypto](src/SecureChat.Protocol/MessageCrypto.cs) and [MessageSigning](src/SecureChat.Protocol/MessageSigning.cs) do this for C# clients:
 
-1. Get the recipients' certificates (`GET_CERT`, `GET_GROUP_MEMBERS` or `GET_ONLINE_USERS`) and verify them against `ca.crt`.
+1. Get the recipients' certificates (`GET_CERT`, `GET_GROUP_MEMBERS`, or `GET_CERTS` for a broadcast) and verify them against `ca.crt`.
 2. Encrypt the text once with a random AES-256-GCM key and a 12-byte IV.
 3. Wrap the AES key with RSA-OAEP-SHA256 for **every recipient and yourself**, and put the results in `wrappedKeys` keyed by username.
+   Put the [CertificateFingerprint](src/SecureChat.Protocol/CertificateFingerprint.cs) (SHA-256 of the certificate's DER bytes, lowercase hex) of each certificate you used in `certFingerprints`, under the same usernames.
 4. Sign `MessageSigning.BuildSignedData(type, target, ciphertext, iv, timestamp)` with RSA-PSS-SHA256.
 
-`target` is the recipient's username (direct), the group id as a string (group), or `*` (broadcast). The server rejects the message if the wrapped keys don't match the recipients exactly (`KEYS_MISMATCH`, or `MEMBERS_CHANGED` for groups) or if the signature fails (`BAD_SIGNATURE`).
+`target` is the recipient's username (direct), the group id as a string (group), or `*` (broadcast). The server rejects the message if the wrapped keys don't match the recipients exactly (`KEYS_MISMATCH`, or `MEMBERS_CHANGED` for groups), if a fingerprint is not that user's current certificate (`CERT_CHANGED`), or if the signature fails (`BAD_SIGNATURE`). Nothing is stored in those cases, so after fetching the certificates again the client can re-encrypt and send with the same `messageId`.
+
+A broadcast goes to the users connected when it arrives. Clients cannot find out who that is: the sender wraps the key for every registered user it got from `GET_CERTS` (leaving out certificates that fail to verify), and the server stores and delivers it only for the key owners that are online, dropping the other keys unread. Only those recipients' fingerprints are checked, so a stale certificate of an offline user does not cause `CERT_CHANGED`. A message carries at most 256 wrapped keys, the same as the most users a server can have, so a broadcast to everyone always fits in one 1 MiB frame (about 480 KB at worst).
 
 Receivers get `DELIVER {messageId, from, type, target, ciphertext, iv, wrappedKey, signature, timestamp, contentHash}`. They should verify the signature with the sender's certificate, check `contentHash`, decrypt, then send `ACK`. When every recipient has ACKed, the server deletes the message content and keeps only its hash, so clients must keep their own history. A message may arrive twice (for example after a reconnect before the ACK), so clients should ignore message ids they have already shown.
 
-A user's certificate changes when they move to a new device (`ENROLL_DEVICE`), so clients should not keep other users' certificates for long; the new device logging in triggers a `PRESENCE` for that user, which is a good moment to forget the cached one. Messages that were still pending for the old device were encrypted for the old key, so the new device cannot read them.
+A user's certificate changes when they move to a new device (`ENROLL_DEVICE`), and other users are not told. A client that caches certificates finds out when it next uses a stale one: sending gets `CERT_CHANGED`, and a received signature fails to verify. In both cases it should fetch the certificate again (`GET_CERT`) and retry once. Messages that were still pending for the old device were encrypted for the old key, so the new device cannot read them.

@@ -1,6 +1,6 @@
 @startuml 02-login
 !include _style.iuml
-title 02 - Login, Presence and Disconnect
+title 02 - Login and Disconnect
 autonumber
 
 actor User
@@ -8,7 +8,6 @@ participant "Client" as C
 participant "Server" as S
 database "Database" as DB
 participant "Earlier session\nof the same user" as P
-participant "Other online\nclients" as O
 
 User -> C : enter username + password
 C -> C : unlock private key with password\n(from this server's secure storage)
@@ -48,9 +47,12 @@ else key unlocked
       S -> P : close connection
       P -> P : stop reconnecting,\nshow "signed in elsewhere"
     end
-    S --> C : LOGIN_OK {onlineUsers (other than the caller)}
-    S -> O : PRESENCE {username, ONLINE}
-    O -> O : forget cached certificate of username\n(it may have a new device and key)
+    S --> C : LOGIN_OK {}
+    note right of S
+      Other users are not told that this user
+      logged in or out, and no request lets a
+      client find out who is online (see 05).
+    end note
     ref over C, S, DB
       06 - Offline message delivery
     end ref
@@ -69,7 +71,6 @@ end
 opt this session is still the user's current one
   S -> S : SessionRegistry.remove(username, session)
   S -> DB : UPDATE users SET last_seen_at = now()
-  S -> O : PRESENCE {username, OFFLINE}
 end
 
 @enduml

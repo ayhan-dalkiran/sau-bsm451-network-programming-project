@@ -11,9 +11,12 @@ namespace SecureChat.Server.Services;
 
 /// <summary>
 /// Stores and delivers end-to-end encrypted messages. The server never sees plaintext: it checks that the
-/// wrapped keys cover exactly the right recipients and that the sender's signature is valid, then stores the
+/// wrapped keys cover exactly the right recipients, were made for their current certificates, and that the
+/// sender's signature is valid, then stores the
 /// ciphertext with its SHA-256 hash. Once every recipient has ACKed, the ciphertext, IV, signature and wrapped
 /// keys are removed and only the hash and metadata remain. See docs/uml/03 to 06.
+/// <para>A broadcast carries keys for every registered user; only the users connected when it arrives become
+/// recipients, and the other keys are dropped without being stored.</para>
 /// </summary>
 public sealed class MessageRouter(
     IDbContextFactory<ChatDbContext> dbFactory,
@@ -23,6 +26,7 @@ public sealed class MessageRouter(
     public const string BroadcastTarget = "*";
 
     /// <summary>A message that has been saved and is ready to deliver.</summary>
+    /// <param name="Recipients">Everyone the message was stored for, the sender included.</param>
     /// <param name="AlreadyStored">The client re-sent a message id it had sent before; nothing new was saved.</param>
     public sealed record StoredMessage(
         Guid MessageId,
@@ -30,6 +34,7 @@ public sealed class MessageRouter(
         MessageType Type,
         SendMessageRequest Request,
         string ContentHash,
+        IReadOnlyList<string> Recipients,
         bool AlreadyStored);
 
     public async Task<StoredMessage> StoreAsync(string sender, MessageType type, SendMessageRequest request, CancellationToken ct)
@@ -45,12 +50,20 @@ public sealed class MessageRouter(
         if (existing is not null)
         {
             return existing.Username == sender
-                ? new StoredMessage(request.MessageId, sender, type, request, existing.ContentHash, AlreadyStored: true)
+                ? new StoredMessage(request.MessageId, sender, type, request, existing.ContentHash, [], AlreadyStored: true)
                 : throw new ChatException(ErrorCodes.DuplicateId, "Message id is already in use.");
         }
 
         var senderUser = await db.Users.SingleAsync(u => u.Username == sender, ct);
         var (recipients, groupId) = await ResolveRecipientsAsync(db, sender, type, request, ct);
+        if (type == MessageType.Broadcast)
+        {
+            // "Everyone connected to the server": the sender wrapped the key for every registered user, and only
+            // the server knows who is connected. The other keys are never stored, so nobody who logs in later can
+            // read the message, and the sender does not learn who was online.
+            recipients = recipients.Where(u => u.Id == senderUser.Id || registry.IsOnline(u.Username)).ToList();
+        }
+        RequireCurrentCertificates(recipients, request);
 
         if (!VerifySignature(senderUser.CertPem, type, request))
         {
@@ -85,7 +98,8 @@ public sealed class MessageRouter(
         });
         await db.SaveChangesAsync(ct);
 
-        return new StoredMessage(request.MessageId, sender, type, request, contentHash, AlreadyStored: false);
+        return new StoredMessage(
+            request.MessageId, sender, type, request, contentHash, recipients.Select(u => u.Username).ToList(), AlreadyStored: false);
     }
 
     /// <summary>Pushes the message to every recipient that is online now. Offline ones get it at their next login.</summary>
@@ -97,7 +111,7 @@ public sealed class MessageRouter(
         }
 
         var sends = new List<Task>();
-        foreach (var (username, wrappedKey) in message.Request.WrappedKeys)
+        foreach (string username in message.Recipients)
         {
             if (username == message.Sender || registry.Get(username) is not { } session)
             {
@@ -105,7 +119,7 @@ public sealed class MessageRouter(
             }
             var deliver = new DeliverMessage(
                 message.MessageId, message.Sender, message.Type, message.Request.Target,
-                message.Request.Ciphertext, message.Request.Iv, wrappedKey,
+                message.Request.Ciphertext, message.Request.Iv, message.Request.WrappedKeys[username],
                 message.Request.Signature, message.Request.Timestamp, message.ContentHash);
             sends.Add(session.SendAsync(Packet.Create(PacketType.Deliver, deliver)));
         }
@@ -201,6 +215,31 @@ public sealed class MessageRouter(
         {
             throw new ChatException(ErrorCodes.BadRequest, "A wrapped key is empty or too long.");
         }
+        if (request.CertFingerprints is null
+            || !request.CertFingerprints.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(request.WrappedKeys.Keys))
+        {
+            throw new ChatException(ErrorCodes.BadRequest, "certFingerprints must name the same users as wrappedKeys.");
+        }
+    }
+
+    /// <summary>
+    /// Checks that every wrapped key was made for the recipient's current certificate. A client that cached a
+    /// certificate before its owner moved to a new device gets CERT_CHANGED, fetches the certificates again
+    /// and re-encrypts, instead of sending a message the new device could not open.
+    /// </summary>
+    private static void RequireCurrentCertificates(List<User> recipients, SendMessageRequest request)
+    {
+        var stale = recipients
+            .Where(u => !string.Equals(request.CertFingerprints[u.Username], CertificateFingerprint.Compute(u.CertPem),
+                StringComparison.OrdinalIgnoreCase))
+            .Select(u => u.Username)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        if (stale.Count > 0)
+        {
+            throw new ChatException(ErrorCodes.CertChanged,
+                $"The certificate changed for: {string.Join(", ", stale)}. Fetch it again.");
+        }
     }
 
     /// <summary>
@@ -257,8 +296,8 @@ public sealed class MessageRouter(
                 {
                     throw new ChatException(ErrorCodes.KeysMismatch, "Include a wrapped key for yourself.");
                 }
-                // Recipients are whoever the sender saw online. Some may have gone offline since;
-                // they still get the message at their next login.
+                // Key owners only; StoreAsync then keeps those who are online. One who disconnects between
+                // storing and delivery still gets the message at their next login.
                 var users = await db.Users.Where(u => keyOwners.Contains(u.Username)).ToListAsync(ct);
                 if (users.Count != keyOwners.Count)
                 {

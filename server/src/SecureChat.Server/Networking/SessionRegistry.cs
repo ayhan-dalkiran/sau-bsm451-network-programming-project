@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using SecureChat.Protocol;
 
 namespace SecureChat.Server.Networking;
 
@@ -26,10 +25,6 @@ public sealed class SessionRegistry
 
     public ClientSession? Get(string username) => _sessions.GetValueOrDefault(username);
 
-    public IReadOnlyList<string> OnlineUsers() => _sessions.Keys.Order(StringComparer.Ordinal).ToList();
-
-    public Task BroadcastAsync(Packet packet, string exceptUsername) =>
-        Task.WhenAll(_sessions
-            .Where(s => s.Key != exceptUsername)
-            .Select(s => s.Value.SendAsync(packet)));
+    /// <summary>Whether the user has a session now. Only the server uses this; clients are never told.</summary>
+    public bool IsOnline(string username) => _sessions.ContainsKey(username);
 }

@@ -176,13 +176,6 @@ final messagesProvider = StreamProvider.autoDispose.family<List<StoredMessage>, 
   }
 });
 
-final onlineProvider = StreamProvider.autoDispose<Set<String>>((ref) async* {
-  final client = ref.watch(sessionProvider);
-  if (client == null) return;
-  yield client.onlineUsers;
-  yield* client.onlineChanges;
-});
-
 final statusProvider = StreamProvider.autoDispose<ConnectionStatus>((ref) async* {
   final client = ref.watch(sessionProvider);
   if (client == null) return;

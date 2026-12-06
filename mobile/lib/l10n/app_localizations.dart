@@ -326,12 +326,6 @@ abstract class AppLocalizations {
   /// **'Reconnecting…'**
   String get reconnecting;
 
-  /// No description provided for @online.
-  ///
-  /// In en, this message translates to:
-  /// **'online'**
-  String get online;
-
   /// No description provided for @noChats.
   ///
   /// In en, this message translates to:
@@ -505,6 +499,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This username is already taken.'**
   String get errUsernameTaken;
+
+  /// No description provided for @errServerFull.
+  ///
+  /// In en, this message translates to:
+  /// **'This server is full: it already has the maximum of 256 users.'**
+  String get errServerFull;
 
   /// No description provided for @errUserNotFound.
   ///

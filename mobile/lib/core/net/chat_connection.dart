@@ -6,7 +6,7 @@ import '../protocol/frame_codec.dart';
 import '../protocol/packet.dart';
 
 /// One TLS connection to the server (UML class ClientConnection). Replies are matched to requests by
-/// requestId; everything else (DELIVER, PENDING, PRESENCE and unsolicited ERRORs) goes to [pushes].
+/// requestId; everything else (DELIVER, PENDING and unsolicited ERRORs) goes to [pushes].
 class ChatConnection {
   ChatConnection({required this.host, required this.port, required this.caPem});
 

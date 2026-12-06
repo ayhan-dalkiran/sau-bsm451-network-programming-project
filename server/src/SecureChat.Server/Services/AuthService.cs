@@ -12,7 +12,11 @@ public sealed class AuthService(
     CertificateAuthority ca,
     PasswordHasher hasher)
 {
+    /// <summary>PostgreSQL advisory lock held while a registration counts and inserts users.</summary>
+    private const long RegistrationLockKey = 0x5EC_0451;
+
     /// <returns>The issued client certificate as PEM.</returns>
+    /// <exception cref="ChatException">BAD_REQUEST, INVALID_CSR, USERNAME_TAKEN or SERVER_FULL.</exception>
     public async Task<string> RegisterAsync(RegisterRequest request, CancellationToken ct)
     {
         if (!Validation.Username().IsMatch(request.Username))
@@ -31,13 +35,23 @@ public sealed class AuthService(
             throw new ChatException(ErrorCodes.UsernameTaken, "Username is already taken.");
         }
 
+        // The slow parts (CSR check and signing, PBKDF2) run before taking the lock below.
         using X509Certificate2 certificate = ca.SignCsr(request.CsrPem, request.Username);
         string certPem = certificate.ExportCertificatePem();
+        string passwordHash = hasher.Hash(request.Password);
+
+        // One registration at a time from here on, so two connections cannot both take the last free place.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", [RegistrationLockKey], ct);
+        if (await db.Users.CountAsync(ct) >= Validation.MaxUsers)
+        {
+            throw new ChatException(ErrorCodes.ServerFull, $"This server already has the maximum of {Validation.MaxUsers} users.");
+        }
 
         db.Users.Add(new User
         {
             Username = request.Username,
-            PasswordHash = hasher.Hash(request.Password),
+            PasswordHash = passwordHash,
             CertPem = certPem,
             CertSerial = certificate.SerialNumber,
             CreatedAt = DateTime.UtcNow,
@@ -45,6 +59,7 @@ public sealed class AuthService(
         try
         {
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
         catch (DbUpdateException)
         {

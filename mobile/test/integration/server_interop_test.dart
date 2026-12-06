@@ -98,8 +98,8 @@ void main() {
   }
 
   SendMessageRequest build(_User sender, MessageType type, String target, String text, List<_User> recipients) {
-    final keys = {for (final u in recipients) u.name: verifier.verify(u.certPem, u.name).publicKey};
-    final enc = MessageCrypto.encrypt(text, keys);
+    final certs = {for (final u in recipients) u.name: verifier.verify(u.certPem, u.name)};
+    final enc = MessageCrypto.encrypt(text, certs.map((name, c) => MapEntry(name, c.publicKey)));
     final ts = DateTime.now().millisecondsSinceEpoch;
     final sig = MessageSigning.sign(sender.key, MessageSigning.buildSignedData(type, target, enc.ciphertext, enc.iv, ts));
     return SendMessageRequest(
@@ -108,6 +108,7 @@ void main() {
       ciphertext: enc.ciphertext,
       iv: enc.iv,
       wrappedKeys: enc.wrappedKeys,
+      certFingerprints: certs.map((name, c) => MapEntry(name, c.fingerprint)),
       signature: sig,
       timestamp: ts,
     );
@@ -151,6 +152,11 @@ void main() {
     });
 
     test('broadcast reaches online users', () async {
+      // GET_CERTS lists every registered user; the server keeps the ones who are online.
+      final certs = await alice.conn.request(PacketType.getCerts);
+      final names = (certs.payload['users'] as List).map((u) => (u as Map)['username']);
+      expect(names, containsAll([alice.name, bob.name]));
+
       final request = build(alice, MessageType.broadcast, '*', 'herkese duyuru', [alice, bob]);
       await alice.conn.request(PacketType.sendBroadcast, request.toJson());
 
@@ -208,6 +214,12 @@ void main() {
         throwsA(isA<ServerError>().having((e) => e.code, 'code', ErrorCodes.deviceReplaced)),
       );
       await conn.close();
+
+      // A message encrypted for the old phone's key is refused, so it never reaches the new phone unreadable.
+      await expectLater(
+        alice.conn.request(PacketType.sendDirect, build(alice, MessageType.direct, bob.name, 'eski anahtar', [alice, oldBob]).toJson()),
+        throwsA(isA<ServerError>().having((e) => e.code, 'code', ErrorCodes.certChanged)),
+      );
 
       // Alice now gets the new certificate and can write to the new device.
       final cert = await alice.conn.request(PacketType.getCert, {'username': bob.name});

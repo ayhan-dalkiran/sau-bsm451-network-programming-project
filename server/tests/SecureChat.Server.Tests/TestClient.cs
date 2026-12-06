@@ -13,7 +13,7 @@ namespace SecureChat.Server.Tests;
 /// <summary>
 /// A minimal client that speaks the real protocol: TLS with a client certificate, framed JSON packets,
 /// and end-to-end encryption via <see cref="MessageCrypto"/>. Responses are matched to requests by requestId;
-/// everything else (DELIVER, PRESENCE, PENDING) is queued as a push.
+/// everything else (DELIVER, PENDING, unsolicited ERROR) is queued as a push.
 /// </summary>
 public sealed class TestClient : IAsyncDisposable
 {
@@ -44,6 +44,10 @@ public sealed class TestClient : IAsyncDisposable
     public X509Certificate2 Certificate { get; private set; } = null!;
 
     public UserCertificate PublicCertificate => new(Username, Certificate.ExportCertificatePem());
+
+    /// <summary>A client with a fresh key and no certificate yet, for sending REGISTER by hand.</summary>
+    public static TestClient Unregistered(ServerFixture server, string username, string password = "correct-horse") =>
+        new(server, username, password);
 
     /// <summary>Registers a new user over a connection without a client certificate, then disconnects.</summary>
     public static async Task<TestClient> RegisterAsync(ServerFixture server, string username, string password = "correct-horse")
@@ -128,7 +132,7 @@ public sealed class TestClient : IAsyncDisposable
     /// <summary>Sends without waiting for a reply (ACK, LOGOUT).</summary>
     public Task SendAsync<T>(PacketType type, T payload) => FrameCodec.WriteAsync(_ssl!, Packet.Create(type, payload));
 
-    /// <summary>Returns the next pushed packet of this type, skipping others (e.g. PRESENCE).</summary>
+    /// <summary>Returns the next pushed packet of this type, skipping others (e.g. PENDING).</summary>
     public async Task<Packet> WaitForAsync(PacketType type)
     {
         using var cts = new CancellationTokenSource(Timeout);
@@ -142,19 +146,25 @@ public sealed class TestClient : IAsyncDisposable
         }
     }
 
-    /// <summary>Encrypts <paramref name="text"/> for the given recipients and signs it, as a real client would.</summary>
+    /// <summary>
+    /// Encrypts <paramref name="text"/> for the given recipients and signs it, as a real client would,
+    /// naming the certificate each key was wrapped for.
+    /// </summary>
     public SendMessageRequest BuildMessage(MessageType type, string target, string text, IEnumerable<UserCertificate> recipients)
     {
-        var publicKeys = recipients.ToDictionary(
+        var certificates = recipients.ToList();
+        var publicKeys = certificates.ToDictionary(
             r => r.Username,
             r => X509Certificate2.CreateFromPem(r.CertificatePem).GetRSAPublicKey()!);
+        var fingerprints = certificates.ToDictionary(r => r.Username, r => CertificateFingerprint.Compute(r.CertificatePem));
         var encrypted = MessageCrypto.Encrypt(text, publicKeys);
 
         long timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         byte[] signedData = MessageSigning.BuildSignedData(type, target, encrypted.Ciphertext, encrypted.Iv, timestamp);
         byte[] signature = MessageSigning.Sign(Key, signedData);
 
-        return new SendMessageRequest(Guid.NewGuid(), target, encrypted.Ciphertext, encrypted.Iv, encrypted.WrappedKeys, signature, timestamp);
+        return new SendMessageRequest(
+            Guid.NewGuid(), target, encrypted.Ciphertext, encrypted.Iv, encrypted.WrappedKeys, fingerprints, signature, timestamp);
     }
 
     /// <summary>Verifies the sender's signature and the content hash, then decrypts.</summary>

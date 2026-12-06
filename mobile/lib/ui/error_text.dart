@@ -14,6 +14,7 @@ String errorText(AppLocalizations l, Object error) => switch (error) {
       ServerError(:final code) => switch (code) {
           ErrorCodes.authFailed => l.errAuthFailed,
           ErrorCodes.usernameTaken => l.errUsernameTaken,
+          ErrorCodes.serverFull => l.errServerFull,
           ErrorCodes.userNotFound => l.errUserNotFound,
           ErrorCodes.badRequest => l.errBadRequest,
           ErrorCodes.invalidCsr => l.errInvalidCsr,

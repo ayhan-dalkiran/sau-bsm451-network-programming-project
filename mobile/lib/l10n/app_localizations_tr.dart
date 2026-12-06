@@ -130,9 +130,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get reconnecting => 'Yeniden bağlanıyor…';
 
   @override
-  String get online => 'çevrimiçi';
-
-  @override
   String get noChats => 'Henüz sohbet yok. Başlatmak için düğmeye dokun.';
 
   @override
@@ -226,6 +223,10 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get errUsernameTaken => 'Bu kullanıcı adı alınmış.';
+
+  @override
+  String get errServerFull =>
+      'Bu sunucu dolu: en fazla 256 kullanıcıya izin veriliyor.';
 
   @override
   String get errUserNotFound => 'Böyle bir kullanıcı yok.';

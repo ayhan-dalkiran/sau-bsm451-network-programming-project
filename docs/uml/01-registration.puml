@@ -43,16 +43,22 @@ else
     else CSR accepted
       CA --> S : user certificate (X.509)
       S -> S : password_hash = PBKDF2-SHA256(password, salt)
-      S -> DB : INSERT users {username, password_hash,\ncert_pem, cert_serial}
-      S --> C : REGISTERED {certificate}
-      C -> C : verify certificate chain to the CA,\nCN == username
-      C -> C : store private key + certificate in secure storage,\nkey encrypted with the password\n(PBKDF2-SHA256 -> AES-256-GCM, one entry per server)
-      C -> S : close connection
-      ref over C, S, DB
-        02 - Login (the client logs in right away
-        with the new certificate)
-      end ref
-      C --> User : registration complete
+      S -> DB : BEGIN; pg_advisory_xact_lock(registrations)\n(one registration at a time);\nSELECT count(*) FROM users
+      alt the server already has 256 users
+        S --> C : ERROR {SERVER_FULL}
+        C --> User : "this server is full"
+      else a place is free
+        S -> DB : INSERT users {username, password_hash,\ncert_pem, cert_serial}; COMMIT
+        S --> C : REGISTERED {certificate}
+        C -> C : verify certificate chain to the CA,\nCN == username
+        C -> C : store private key + certificate in secure storage,\nkey encrypted with the password\n(PBKDF2-SHA256 -> AES-256-GCM, one entry per server)
+        C -> S : close connection
+        ref over C, S, DB
+          02 - Login (the client logs in right away
+          with the new certificate)
+        end ref
+        C --> User : registration complete
+      end
     end
   end
 end

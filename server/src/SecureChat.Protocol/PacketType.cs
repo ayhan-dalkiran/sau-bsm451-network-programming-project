@@ -11,10 +11,10 @@ public enum PacketType
     Login,
     Logout,
     GetCert,
+    GetCerts,
     CreateGroup,
     GetGroups,
     GetGroupMembers,
-    GetOnlineUsers,
     GetUsers,
     SendDirect,
     SendGroup,
@@ -26,10 +26,10 @@ public enum PacketType
     DeviceEnrolled,
     LoginOk,
     Cert,
+    Certs,
     GroupCreated,
     Groups,
     Members,
-    OnlineUsers,
     Users,
     Sent,
     Error,
@@ -37,7 +37,6 @@ public enum PacketType
     // Server -> client pushes (no requestId)
     Deliver,
     Pending,
-    Presence,
 }
 
 public enum MessageType

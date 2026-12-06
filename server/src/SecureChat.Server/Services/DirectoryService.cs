@@ -5,8 +5,8 @@ using SecureChat.Server.Networking;
 
 namespace SecureChat.Server.Services;
 
-/// <summary>Look-ups clients need before encrypting: certificates, groups, online and registered users.</summary>
-public sealed class DirectoryService(IDbContextFactory<ChatDbContext> dbFactory, SessionRegistry registry)
+/// <summary>Look-ups clients need before encrypting: certificates, groups and registered users.</summary>
+public sealed class DirectoryService(IDbContextFactory<ChatDbContext> dbFactory)
 {
     public async Task<CertResponse> GetCertificateAsync(string username, CancellationToken ct)
     {
@@ -79,17 +79,15 @@ public sealed class DirectoryService(IDbContextFactory<ChatDbContext> dbFactory,
         return new MembersResponse(groupId, members.Select(u => new UserCertificate(u.Username, u.CertPem)).ToList());
     }
 
-    /// <summary>Currently connected users and their certificates, including the caller.</summary>
-    public async Task<OnlineUsersResponse> GetOnlineUsersAsync(CancellationToken ct)
+    /// <summary>Every registered user and their current certificate, including the caller. See docs/uml/05.</summary>
+    public async Task<CertsResponse> GetCertificatesAsync(CancellationToken ct)
     {
-        var online = registry.OnlineUsers();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var users = await db.Users
-            .Where(u => online.Contains(u.Username))
             .OrderBy(u => u.Username)
             .Select(u => new UserCertificate(u.Username, u.CertPem))
             .ToListAsync(ct);
-        return new OnlineUsersResponse(users);
+        return new CertsResponse(users);
     }
 
     /// <summary>Every registered user, including the caller and users who are offline.</summary>

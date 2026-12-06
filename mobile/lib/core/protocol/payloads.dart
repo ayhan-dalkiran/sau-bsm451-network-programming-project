@@ -38,6 +38,7 @@ class SendMessageRequest {
     required this.ciphertext,
     required this.iv,
     required this.wrappedKeys,
+    required this.certFingerprints,
     required this.signature,
     required this.timestamp,
   });
@@ -47,6 +48,10 @@ class SendMessageRequest {
   final Uint8List ciphertext;
   final Uint8List iv;
   final Map<String, Uint8List> wrappedKeys;
+
+  /// The same usernames as [wrappedKeys], each mapped to [ParsedCertificate.fingerprint] of the certificate
+  /// whose key was used. The server answers CERT_CHANGED if one is no longer that user's certificate.
+  final Map<String, String> certFingerprints;
   final Uint8List signature;
   final int timestamp;
 
@@ -56,6 +61,7 @@ class SendMessageRequest {
         'ciphertext': b64e(ciphertext),
         'iv': b64e(iv),
         'wrappedKeys': wrappedKeys.map((user, key) => MapEntry(user, b64e(key))),
+        'certFingerprints': certFingerprints,
         'signature': b64e(signature),
         'timestamp': timestamp,
       };
@@ -107,6 +113,7 @@ abstract final class ErrorCodes {
   static const notAuthenticated = 'NOT_AUTHENTICATED';
   static const alreadyAuthenticated = 'ALREADY_AUTHENTICATED';
   static const usernameTaken = 'USERNAME_TAKEN';
+  static const serverFull = 'SERVER_FULL';
   static const invalidCsr = 'INVALID_CSR';
   static const authFailed = 'AUTH_FAILED';
   static const userNotFound = 'USER_NOT_FOUND';
@@ -114,6 +121,7 @@ abstract final class ErrorCodes {
   static const notAMember = 'NOT_A_MEMBER';
   static const keysMismatch = 'KEYS_MISMATCH';
   static const membersChanged = 'MEMBERS_CHANGED';
+  static const certChanged = 'CERT_CHANGED';
   static const badSignature = 'BAD_SIGNATURE';
   static const duplicateId = 'DUPLICATE_ID';
   static const loggedInElsewhere = 'LOGGED_IN_ELSEWHERE';

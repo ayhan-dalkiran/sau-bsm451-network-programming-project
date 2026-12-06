@@ -25,7 +25,6 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = AppLocalizations.of(context);
     final chats = ref.watch(chatsProvider).value ?? const <Chat>[];
-    final online = ref.watch(onlineProvider).value ?? const <String>{};
     final status = ref.watch(statusProvider).value ?? ConnectionStatus.online;
     final server = ref.watch(serversProvider).active;
 
@@ -84,7 +83,7 @@ class HomeScreen extends ConsumerWidget {
           : ListView.separated(
               itemCount: chats.length,
               separatorBuilder: (_, _) => const Divider(indent: 76),
-              itemBuilder: (_, i) => _ChatTile(chat: chats[i], online: online),
+              itemBuilder: (_, i) => _ChatTile(chat: chats[i]),
             ),
       floatingActionButton: FloatingActionButton(
         tooltip: l.newChat,
@@ -96,10 +95,9 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class _ChatTile extends StatelessWidget {
-  const _ChatTile({required this.chat, required this.online});
+  const _ChatTile({required this.chat});
 
   final Chat chat;
-  final Set<String> online;
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +115,6 @@ class _ChatTile extends StatelessWidget {
           ChatKind.group => Icons.groups,
           ChatKind.direct => null,
         },
-        online: chat.kind == ChatKind.direct && online.contains(chat.title),
       ),
       title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500)),
       subtitle: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.subtle)),

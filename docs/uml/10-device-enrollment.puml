@@ -9,7 +9,7 @@ participant "Server" as S
 participant "Certificate\nAuthority (CA)" as CA
 database "Database" as DB
 participant "Old device\n(Client)" as D
-participant "Other online\nclients" as O
+participant "Other clients\n(old certificate\ncached)" as O
 
 note over N
   Starts when login fails on this device because it has
@@ -40,7 +40,6 @@ else password correct
   opt old device is online
     S -> D : ERROR {LOGGED_IN_ELSEWHERE}
     S -> S : close the old session,\nSessionRegistry.remove(username)
-    S -> O : PRESENCE {username, OFFLINE}
     D -> D : stop reconnecting,\nshow "signed in on another device"
   end
 
@@ -51,9 +50,29 @@ else password correct
     02 - Login with the new certificate (mutual TLS),
     then 06 - Offline message delivery
   end ref
-  S -> O : PRESENCE {username, ONLINE}
-  O -> O : forget cached certificate of username;\nthe next message fetches the new one\nwith GET_CERT (see 03)
 end
+
+== Later: another client still has the old certificate cached ==
+
+note over S, O
+  Other users are not told about the move. A client that cached
+  the old certificate finds out the next time it uses it.
+end note
+O -> O : encrypt for the cached (old) key
+O -> S : SEND_DIRECT {msgId, ..., certFingerprints:\n{username: fingerprint of the old certificate}}
+S -> DB : SELECT cert_pem WHERE username = ?
+S -> S : fingerprint != SHA-256(current cert_pem)
+S --> O : ERROR {CERT_CHANGED}
+O -> S : GET_CERT {username}
+S --> O : CERT {username, new certPem}
+O -> O : verify certificate, re-encrypt for the new key
+O -> S : SEND_DIRECT {same msgId, new fingerprint}
+S --> O : SENT {msgId}
+note right of O
+  Receiving works the same way: a signature from
+  the new key fails with the cached certificate,
+  so it is fetched once more and checked again (see 03).
+end note
 
 == Later: the old device tries to sign in again ==
 
