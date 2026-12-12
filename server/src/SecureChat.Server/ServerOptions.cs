@@ -63,6 +63,13 @@ public sealed class ServerOptions
 
     /// <summary>A recipient that does not accept a packet within this time is disconnected.</summary>
     public int SendTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>
+    /// When false (the default), a broadcast reaches only the users connected when it arrives and the keys of the
+    /// others are dropped. When true, every key owner becomes a recipient, and the ones offline get the broadcast
+    /// at their next login, like a direct message.
+    /// </summary>
+    public bool BroadcastToOfflineUsers { get; set; }
 }
 
 public sealed class DatabaseOptions

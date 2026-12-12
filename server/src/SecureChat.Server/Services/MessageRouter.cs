@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using SecureChat.Protocol;
 using SecureChat.Server.Data;
 using SecureChat.Server.Networking;
@@ -16,13 +17,17 @@ namespace SecureChat.Server.Services;
 /// ciphertext with its SHA-256 hash. Once every recipient has ACKed, the ciphertext, IV, signature and wrapped
 /// keys are removed and only the hash and metadata remain. See docs/uml/03 to 06.
 /// <para>A broadcast carries keys for every registered user; only the users connected when it arrives become
-/// recipients, and the other keys are dropped without being stored.</para>
+/// recipients, and the other keys are dropped without being stored. With
+/// <see cref="ServerOptions.BroadcastToOfflineUsers"/> every key owner becomes a recipient instead.</para>
 /// </summary>
 public sealed class MessageRouter(
     IDbContextFactory<ChatDbContext> dbFactory,
     SessionRegistry registry,
+    IOptions<ServerOptions> options,
     ILogger<MessageRouter> logger)
 {
+    private readonly bool _broadcastToOfflineUsers = options.Value.BroadcastToOfflineUsers;
+
     public const string BroadcastTarget = "*";
 
     /// <summary>A message that has been saved and is ready to deliver.</summary>
@@ -56,7 +61,7 @@ public sealed class MessageRouter(
 
         var senderUser = await db.Users.SingleAsync(u => u.Username == sender, ct);
         var (recipients, groupId) = await ResolveRecipientsAsync(db, sender, type, request, ct);
-        if (type == MessageType.Broadcast)
+        if (type == MessageType.Broadcast && !_broadcastToOfflineUsers)
         {
             // "Everyone connected to the server": the sender wrapped the key for every registered user, and only
             // the server knows who is connected. The other keys are never stored, so nobody who logs in later can
@@ -296,8 +301,8 @@ public sealed class MessageRouter(
                 {
                     throw new ChatException(ErrorCodes.KeysMismatch, "Include a wrapped key for yourself.");
                 }
-                // Key owners only; StoreAsync then keeps those who are online. One who disconnects between
-                // storing and delivery still gets the message at their next login.
+                // Key owners only; unless BroadcastToOfflineUsers is set, StoreAsync then keeps those who are
+                // online. One who disconnects between storing and delivery still gets the message at their next login.
                 var users = await db.Users.Where(u => keyOwners.Contains(u.Username)).ToListAsync(ct);
                 if (users.Count != keyOwners.Count)
                 {

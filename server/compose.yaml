@@ -12,6 +12,7 @@
 #   SERVER_NAME=Lab              name the app shows for this server (optional)
 #   CHAT_PORT=9000               host port of the chat server
 #   POSTGRES_LOCAL_PORT=5432     host port for database tools, bound to 127.0.0.1 only
+#   BROADCAST_TO_OFFLINE_USERS=false  true: users offline during a broadcast get it at their next login
 
 services:
   db:
@@ -54,6 +55,7 @@ services:
       Server__PublicHost: ${SERVER_HOST:-localhost}
       Server__PublicPort: ${CHAT_PORT:-9000}
       Server__Name: ${SERVER_NAME:-}
+      Server__BroadcastToOfflineUsers: ${BROADCAST_TO_OFFLINE_USERS:-false}
       Database__ConnectionString: "Host=db;Database=securechat;Username=securechat;Password=${POSTGRES_PASSWORD:-securechat-dev}"
     # Always 9000 inside the container; change CHAT_PORT to move the host port.
     ports:

@@ -330,7 +330,8 @@ package "server (SecureChat.Server)" as server {
     StoreAsync checks recipients, wrapped keys,
     certificate fingerprints and the sender's
     signature before saving. A broadcast keeps
-    only the key owners online now.
+    only the key owners online now, unless
+    BroadcastToOfflineUsers is set.
   end note
 
   class CertificateAuthority {
@@ -367,6 +368,7 @@ package "server (SecureChat.Server)" as server {
     +PublicHost : String?
     +PublicPort : int?
     +DataDirectory : String
+    +BroadcastToOfflineUsers : bool
   }
 
   class ChatDbContext {
@@ -393,6 +395,7 @@ package "server (SecureChat.Server)" as server {
   DirectoryService --> ChatDbContext
   MessageRouter --> ChatDbContext
   MessageRouter --> SessionRegistry
+  MessageRouter --> ServerOptions
 }
 
 ChatConnection ..> FrameCodec

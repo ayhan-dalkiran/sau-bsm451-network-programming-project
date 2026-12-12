@@ -11,6 +11,8 @@ database "Database" as DB
 note over B, S
   Starts right after LOGIN_OK (see 02).
   Messages were stored with delivered_at = NULL (see 03, 04, 05).
+  Broadcasts are only stored for offline users when
+  BroadcastToOfflineUsers is on (see 05).
 end note
 
 S -> DB : SELECT m.*, r.wrapped_key\nFROM messages m JOIN message_recipients r\nWHERE r.recipient_id = bob AND r.delivered_at IS NULL\nORDER BY m.created_at

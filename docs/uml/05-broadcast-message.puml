@@ -30,13 +30,17 @@ note right of A
 end note
 
 A -> S : SEND_BROADCAST {msgId, C, iv,\nwrappedKeys: {u: wk_u},\ncertFingerprints: {u: fp_u},\nsig, timestamp}
-S -> S : recipients = Alice + key owners with a\nsession now (SessionRegistry);\nthe other keys are dropped, never stored
+alt BroadcastToOfflineUsers = false (default)
+  S -> S : recipients = Alice + key owners with a\nsession now (SessionRegistry);\nthe other keys are dropped, never stored
+else BroadcastToOfflineUsers = true
+  S -> S : recipients = every key owner,\nonline or not
+end
 
 alt no wrapped key for Alice herself
   S --> A : ERROR {KEYS_MISMATCH}
 else a key owner is not a registered user
   S --> A : ERROR {USER_NOT_FOUND}
-else a recipient's fingerprint is not their current certificate\n(they moved to a new device after step 4)
+else a recipient's fingerprint is not their current certificate\n(they moved to a new device after step 4;\nwith BroadcastToOfflineUsers this includes offline users)
   S --> A : ERROR {CERT_CHANGED}
   note right of A : client fetches GET_CERTS again,\nre-encrypts and sends once more
 else sig does not verify with Alice's stored certificate
@@ -53,17 +57,19 @@ else valid
       O -> S : ACK {msgId}
       S -> DB : UPDATE delivered_at = now()
       S -> DB : if it was the last pending recipient:\nNULL content and wrapped keys, keep content_hash
-    else u disconnected after step 11
+    else u is offline (disconnected after storing,\nor offline all along with BroadcastToOfflineUsers)
       S -> S : keep pending (see 06)
     end
   end
 end
 
 note over A, O
-  Users who were offline when the broadcast arrived have no stored key, so they
-  cannot read it later. This matches "all users connected to the server".
+  By default, users who were offline when the broadcast arrived have no stored key,
+  so they cannot read it later. This matches "all users connected to the server".
   The rule is enforced by the server, which drops their keys: the sender's client
   cannot tell who was online, and only the server knows.
+  With BROADCAST_TO_OFFLINE_USERS=true (Server:BroadcastToOfflineUsers) the server
+  keeps every key, and offline users get the broadcast at their next login (see 06).
 end note
 
 @enduml

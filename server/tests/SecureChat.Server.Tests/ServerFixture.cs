@@ -14,7 +14,7 @@ namespace SecureChat.Server.Tests;
 /// Connects to the compose database (docker compose up -d db) unless SECURECHAT_TEST_POSTGRES holds another
 /// connection string without a database name. A temporary database is created and dropped.
 /// </summary>
-public sealed class ServerFixture : IAsyncLifetime
+public class ServerFixture : IAsyncLifetime
 {
     private static readonly string PostgresConnection =
         Environment.GetEnvironmentVariable("SECURECHAT_TEST_POSTGRES")
@@ -31,16 +31,24 @@ public sealed class ServerFixture : IAsyncLifetime
     /// <summary>Holds ca.pfx, ca.crt and the client config file.</summary>
     public string DataDirectory => _dataDirectory;
 
+    /// <summary>Extra configuration a derived fixture sets, such as Server:BroadcastToOfflineUsers.</summary>
+    protected virtual IEnumerable<KeyValuePair<string, string?>> ExtraSettings => [];
+
     public async Task InitializeAsync()
     {
         var builder = ServerHost.CreateBuilder([]);
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        var settings = new Dictionary<string, string?>
         {
             ["Server:BindAddress"] = "127.0.0.1",
             ["Server:Port"] = "0",
             ["Server:DataDirectory"] = _dataDirectory,
             ["Database:ConnectionString"] = $"{PostgresConnection};Database=securechat_test_{Guid.NewGuid():N}",
-        });
+        };
+        foreach (var (key, value) in ExtraSettings)
+        {
+            settings[key] = value;
+        }
+        builder.Configuration.AddInMemoryCollection(settings);
         builder.Logging.ClearProviders();
 
         _host = builder.Build();

@@ -76,6 +76,8 @@ The target machine needs Docker with the Compose plugin. Open each chat server's
    # SERVER_NAME=Lab
    # Optional: change the host port
    # CHAT_PORT=9000
+   # Optional: also deliver broadcasts to users who are offline, at their next login (default false)
+   # BROADCAST_TO_OFFLINE_USERS=true
    ```
 
    `SERVER_HOST` is written into the server certificate, so clients must connect with exactly that name or IP. `POSTGRES_PASSWORD` only takes effect when the database volume is first created. Set it before the first start.
@@ -190,7 +192,9 @@ The body is `{messageId, target, ciphertext, iv, wrappedKeys, certFingerprints, 
 
 `target` is the recipient's username (direct), the group id as a string (group), or `*` (broadcast). The server rejects the message if the wrapped keys don't match the recipients exactly (`KEYS_MISMATCH`, or `MEMBERS_CHANGED` for groups), if a fingerprint is not that user's current certificate (`CERT_CHANGED`), or if the signature fails (`BAD_SIGNATURE`). Nothing is stored in those cases, so after fetching the certificates again the client can re-encrypt and send with the same `messageId`.
 
-A broadcast goes to the users connected when it arrives. Clients cannot find out who that is: the sender wraps the key for every registered user it got from `GET_CERTS` (leaving out certificates that fail to verify), and the server stores and delivers it only for the key owners that are online, dropping the other keys unread. Only those recipients' fingerprints are checked, so a stale certificate of an offline user does not cause `CERT_CHANGED`. A message carries at most 256 wrapped keys, the same as the most users a server can have, so a broadcast to everyone always fits in one 1 MiB frame (about 480 KB at worst).
+A broadcast goes to the users connected when it arrives. Clients cannot find out who that is: the sender wraps the key for every registered user it got from `GET_CERTS` (leaving out certificates that fail to verify), and the server stores and delivers it only for the key owners that are online, dropping the other keys unread. Only those recipients' fingerprints are checked, so a stale certificate of an offline user does not cause `CERT_CHANGED`.
+
+With `BROADCAST_TO_OFFLINE_USERS=true` (`Server:BroadcastToOfflineUsers`), the server keeps every key owner instead: users who are offline get the broadcast at their next login, like a direct message, and every fingerprint is checked, so a stale certificate of an offline user causes `CERT_CHANGED` too. A message carries at most 256 wrapped keys, the same as the most users a server can have, so a broadcast to everyone always fits in one 1 MiB frame (about 480 KB at worst).
 
 Receivers get `DELIVER {messageId, from, type, target, ciphertext, iv, wrappedKey, signature, timestamp, contentHash}`. They should verify the signature with the sender's certificate, check `contentHash`, decrypt, then send `ACK`. When every recipient has ACKed, the server deletes the message content and keeps only its hash, so clients must keep their own history. A message may arrive twice (for example after a reconnect before the ACK), so clients should ignore message ids they have already shown.
 
