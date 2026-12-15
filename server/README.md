@@ -19,6 +19,7 @@ src/SecureChat.Server/
   Security/                 CertificateAuthority, PasswordHasher (PBKDF2)
   Data/                     EF Core entities and ChatDbContext (tables match docs/uml/08-database-er.puml)
 tests/SecureChat.Server.Tests/  Integration tests over real TLS sockets, plus TestClient, a reference client
+benchmarks/SecureChat.Benchmarks/  Performance measurements against a running server (see "Benchmarks")
 ```
 
 ## Running with Docker
@@ -135,6 +136,24 @@ The config file looks like this. `host` is `Server:PublicHost`, `port` is `Serve
 ```
 
 Deleting `data/` creates a new CA, and existing client certificates stop working. Users also have to register again, because the database still holds their old certificates.
+
+## Benchmarks
+
+[SecureChat.Benchmarks](benchmarks/SecureChat.Benchmarks) measures the cryptography cost and the server's behaviour with clients that speak the real protocol: registration, login, direct, group and broadcast latency, throughput with many senders, and offline delivery. It registers the maximum of 256 users, so run it against a server with an **empty database**, built in Release:
+
+```sh
+cd server
+docker compose up -d db
+env Server__Port=19300 Server__DataDirectory=/tmp/bench-data \
+  'Database__ConnectionString=Host=localhost;Database=securechat_bench;Username=securechat;Password=securechat-dev' \
+  Logging__LogLevel__Default=Warning \
+  dotnet run -c Release --project src/SecureChat.Server
+
+# in another terminal
+dotnet run -c Release --project benchmarks/SecureChat.Benchmarks -- /tmp/bench-data/securechat-server.json results.md
+```
+
+The results are printed as Markdown tables (in Turkish, for the report) and written to `results.md`. The numbers in the project report are in [docs/report/olcum-sonuclari.md](../docs/report/olcum-sonuclari.md).
 
 ## Configuration
 
